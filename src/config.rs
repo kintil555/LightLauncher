@@ -5,11 +5,20 @@
 //!   2. user config        `<data dir>/LightLauncher/config.json`   (written by the in-app fields)
 //!   3. portable config    `lightlauncher.config.json` next to the executable or in the working dir
 //!   4. legacy files       `client_id.txt` / `curseforge_key.txt` in the data dir
-//!   5. build-time default `LIGHTLAUNCHER_DEFAULT_CLIENT_ID` / `LIGHTLAUNCHER_DEFAULT_CF_KEY`
+//!   5. constants `MICROSOFT_CLIENT_ID` / `CURSEFORGE_API_KEY` below (last fallback)
+//!   4b. build-time default `LIGHTLAUNCHER_DEFAULT_CLIENT_ID` / `LIGHTLAUNCHER_DEFAULT_CF_KEY`
 //!      (set while running `cargo build`, embedded in the binary like the Modrinth App does)
 use crate::store;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+// ---- Fill these in yourself (like `MICROSOFT_CLIENT_ID` in Modrinth's minecraft_auth.rs) ----
+/// Azure "Application (client) ID" (GUID) approved by Mojang. Empty = not set.
+pub const MICROSOFT_CLIENT_ID: &str = "";
+/// CurseForge API key from https://console.curseforge.com. Empty = not set.
+pub const CURSEFORGE_API_KEY: &str = "";
+// Don't commit real values if the repo is public; use env / config.json / build-time vars instead.
+// -------------------------------------------------------------------------------------------
 
 pub const ENV_CLIENT_ID: &str = "LIGHTLAUNCHER_CLIENT_ID";
 pub const ENV_CF_KEY: &str = "LIGHTLAUNCHER_CF_KEY";
@@ -67,6 +76,7 @@ fn resolve(
     pick: fn(&Config) -> &String,
     legacy_name: &str,
     build: Option<&str>,
+    constant: &str,
 ) -> String {
     if let Some(v) = env(env_name) {
         return v;
@@ -82,15 +92,15 @@ fn resolve(
     if let Some(v) = legacy(legacy_name) {
         return v;
     }
-    build.and_then(clean).unwrap_or_default()
+    build.and_then(clean).or_else(|| clean(constant)).unwrap_or_default()
 }
 
 pub fn client_id() -> String {
-    resolve(ENV_CLIENT_ID, |c| &c.microsoft_client_id, "client_id.txt", BUILD_CLIENT_ID)
+    resolve(ENV_CLIENT_ID, |c| &c.microsoft_client_id, "client_id.txt", BUILD_CLIENT_ID, MICROSOFT_CLIENT_ID)
 }
 
 pub fn curseforge_key() -> String {
-    resolve(ENV_CF_KEY, |c| &c.curseforge_api_key, "curseforge_key.txt", BUILD_CF_KEY)
+    resolve(ENV_CF_KEY, |c| &c.curseforge_api_key, "curseforge_key.txt", BUILD_CF_KEY, CURSEFORGE_API_KEY)
 }
 
 pub fn client_id_from_env() -> bool {
