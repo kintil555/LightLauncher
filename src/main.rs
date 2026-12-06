@@ -12,6 +12,7 @@ mod loader;
 mod modrinth;
 mod modpack;
 mod mojang;
+mod runtime;
 mod skins;
 mod skinview;
 mod store;
@@ -332,7 +333,15 @@ impl App {
                 logs.lock().unwrap().entry(inst.id.clone()).or_default().push(m);
                 ctx.request_repaint();
             };
-            let java = store::resolve_java(&inst.java);
+            let java = match runtime::major_for(&entry).and_then(|m| runtime::ensure(&inst.java, m, &dls, &ctx, &log)) {
+                Ok(j) => j,
+                Err(e) => {
+                    log(format!("ERROR: {e}"));
+                    running.lock().unwrap().remove(&inst.id);
+                    ctx.request_repaint();
+                    return;
+                }
+            };
             if let Err(e) = loader::ensure(&inst.loader, &entry, &inst.loader_version, &java, &dls, &ctx, &log) {
                 log(format!("ERROR: {e}"));
             }
@@ -1187,7 +1196,7 @@ impl App {
                 changed |= ui.add(egui::TextEdit::singleline(&mut inst.name).desired_width(f32::INFINITY)).changed();
                 ui.label("Max RAM (MB)");
                 changed |= ui.add(egui::DragValue::new(&mut inst.max_ram).clamp_range(512..=32768).speed(64)).changed();
-                ui.label("Java path");
+                ui.label("Java path (java = auto-download)");
                 changed |= ui.add(egui::TextEdit::singleline(&mut inst.java).desired_width(f32::INFINITY)).changed();
                 ui.add_space(6.0);
                 if ui.add(Button::new(RichText::new("Delete instance").color(DANGER))).clicked() {

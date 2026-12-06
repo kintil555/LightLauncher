@@ -1,6 +1,7 @@
 use crate::auth;
 use crate::loader;
 use crate::mojang::{self, Downloads, VersionEntry};
+use crate::runtime;
 use crate::store;
 use eframe::egui;
 use serde_json::Value;
@@ -217,7 +218,8 @@ fn run(
     }
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&vjson_path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    let java = store::resolve_java(&inst.java);
+    let major = v["javaVersion"]["majorVersion"].as_u64().unwrap_or(8) as u32;
+    let mut java = runtime::ensure(&inst.java, major, dls, ctx, log)?;
     let mut v = v;
     let mut version_name = entry.id.clone();
     if inst.loader != "vanilla" {
@@ -230,6 +232,9 @@ fn run(
     }
     if let Some(j) = v["javaVersion"]["majorVersion"].as_u64() {
         log(format!("This version needs Java {j}+"));
+        if j as u32 > major {
+            java = runtime::ensure(&inst.java, j as u32, dls, ctx, log)?;
+        }
     }
 
     // ---- libraries + client jar ----
