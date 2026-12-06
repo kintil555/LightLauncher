@@ -1,5 +1,7 @@
 # LightLauncher
 
+> NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
 Modern Minecraft Java launcher, 100% Rust ([egui](https://github.com/emilk/egui)). White-blue accent.
 
 ```

@@ -1230,6 +1230,7 @@ impl App {
                     format!("Saved automatically. Config: {}", config::user_path().display())
                 };
                 ui.label(RichText::new(note.as_str()).size(12.0).color(MUTED));
+                ui.label(RichText::new("NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT").size(11.0).color(MUTED));
                 let id_ok = config::is_valid_client_id(&self.client_input);
                 if self.client_input.trim().is_empty() {
                     ui.label(RichText::new("Paste your Azure client ID above to enable sign-in.").size(12.0).color(DANGER));
