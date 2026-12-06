@@ -1122,11 +1122,13 @@ impl App {
             _ => matches!(self.view, View::Instances | View::Instance(_)),
         };
         let acts = [active_of(&View::Discover), active_of(&View::Home), active_of(&View::Instances)];
-        egui::TopBottomPanel::bottom("dock")
-            .exact_height(120.0)
-            .frame(Frame::none().fill(BG))
+        // Floating dock (no panel): the whole button cluster is centred horizontally near the bottom.
+        let sc = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("dock_area"))
+            .order(Order::Foreground)
+            .fixed_pos(sc.min)
             .show(ctx, |ui| {
-                let c = ui.max_rect().center();
+                let c = egui::pos2(sc.center().x + (371.0 - 323.0) / 2.0, sc.bottom() - 62.0);
                 let home = Rect::from_center_size(c, vec2(130.0, 88.0));
                 let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 28.0, c.y), vec2(56.0, 52.0));
                 let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 52.0));
