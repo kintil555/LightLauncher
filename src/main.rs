@@ -58,6 +58,9 @@ enum View {
 
 const PER_PAGE: usize = 10;
 
+/// Free space kept at the end of scrolling lists so the last row can scroll above the floating dock.
+const DOCK_CLEAR: f32 = 110.0;
+
 /// (instance sub folder, label) shown in the instance Content tab; same order as DISC_TYPES.
 const CONTENT_KINDS: [(&str, &str); 3] = [("mods", "Mods"), ("resourcepacks", "Resource packs"), ("shaderpacks", "Shaders")];
 
@@ -204,6 +207,21 @@ fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
             .fill(ACCENT)
             .min_size(vec2(0.0, 32.0)),
     )
+}
+
+/// Soft fade at the bottom edge so the floating dock stays readable over scrolling content.
+fn bottom_fade(ctx: &egui::Context) {
+    let sc = ctx.screen_rect();
+    let r = Rect::from_min_max(egui::pos2(sc.left(), sc.bottom() - 120.0), sc.max);
+    let p = ctx.layer_painter(egui::LayerId::new(Order::Middle, egui::Id::new("dock_fade")));
+    let mut m = egui::epaint::Mesh::default();
+    let (top, bot) = (BG.gamma_multiply(0.0), BG.gamma_multiply(0.92));
+    for (pos, c) in [(r.left_top(), top), (r.right_top(), top), (r.right_bottom(), bot), (r.left_bottom(), bot)] {
+        m.colored_vertex(pos, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(m));
 }
 
 fn circ_btn(ui: &mut Ui, icon: &str, enabled: bool) -> egui::Response {
@@ -905,6 +923,7 @@ impl App {
                             });
                         });
                     });
+                    ui.add_space(DOCK_CLEAR);
                 });
             }
         }
@@ -1308,6 +1327,7 @@ impl App {
                     }
                 }
             });
+            ui.add_space(DOCK_CLEAR);
         });
         if let Some(v) = goto {
             self.view = v;
@@ -1566,8 +1586,9 @@ impl App {
                 if self.disc_page >= pages {
                     self.disc_page = pages - 1;
                 }
+                pager(ui, &mut self.disc_page, hits.len());
                 let start = self.disc_page * PER_PAGE;
-                let max_h = (ui.available_height() - 56.0).max(160.0);
+                let max_h = ui.available_height().max(160.0);
                 ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                     for h in hits.iter().skip(start).take(PER_PAGE) {
                         match hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
@@ -1576,8 +1597,8 @@ impl App {
                             _ => {}
                         }
                     }
+                    ui.add_space(DOCK_CLEAR);
                 });
-                pager(ui, &mut self.disc_page, hits.len());
             }
         }
         if let Some(h) = opened {
@@ -1644,8 +1665,9 @@ impl App {
                 if self.pack_page >= pages {
                     self.pack_page = pages - 1;
                 }
+                pager(ui, &mut self.pack_page, hits.len());
                 let start = self.pack_page * PER_PAGE;
-                let max_h = (ui.available_height() - 56.0).max(160.0);
+                let max_h = ui.available_height().max(160.0);
                 ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                     for h in hits.iter().skip(start).take(PER_PAGE) {
                         match hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
@@ -1654,8 +1676,8 @@ impl App {
                             _ => {}
                         }
                     }
+                    ui.add_space(DOCK_CLEAR);
                 });
-                pager(ui, &mut self.pack_page, hits.len());
             }
         }
         if let Some(h) = opened {
@@ -2093,6 +2115,9 @@ impl eframe::App for App {
                 View::Project => self.project_page(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
+        if !matches!(self.view, View::Home | View::Skins) {
+            bottom_fade(ctx);
+        }
         self.new_window(ctx);
         self.dest_window(ctx);
         self.pick_window(ctx);

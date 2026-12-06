@@ -448,7 +448,8 @@ impl SkinsUi {
             ui.heading("Skins");
             ui.label(RichText::new(" Beta ").small().color(ON_ACCENT).background_color(ACCENT_DIM));
         });
-        let h = ui.available_height();
+        // keep the page above the floating dock
+        let h = (ui.available_height() - 100.0).max(200.0);
         ui.horizontal_top(|ui| {
             ui.add_space(pad);
             self.left_panel(ui, ctx, account, signed, h);
