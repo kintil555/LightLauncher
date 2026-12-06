@@ -8,9 +8,10 @@
 - [x] Instance page: Play, settings, Content (mods list, add/remove), Files, Worlds, Logs
 - [x] Discover: Modrinth mod search
 
+- [x] Launch pipeline: libraries, assets, natives, JVM/game args, spawn java, Stop, live logs (offline account "Player")
+
 ## Next
 - [ ] Put Minecraft Five font (FontStruct #2655924) in `assets/fonts/` (loaded at runtime; embed with `include_bytes!`)
-- [ ] Launch pipeline: libraries, assets index/objects, natives, JVM/game args, spawn java, running state + Stop, live logs
 - [ ] Java runtime detection / auto download (Adoptium)
 - [ ] Microsoft/Xbox auth (Playing as, account switcher)
 - [ ] Mod loaders: Fabric, Quilt, Forge, NeoForge install per instance

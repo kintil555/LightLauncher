@@ -1,0 +1,399 @@
+use crate::mojang::{self, Downloads, VersionEntry};
+use crate::store;
+use eframe::egui;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+pub type Logs = Arc<Mutex<HashMap<String, Vec<String>>>>;
+/// instance id -> child (None while still preparing files)
+pub type Running = Arc<Mutex<HashMap<String, Option<Arc<Mutex<Child>>>>>>;
+
+const OFFLINE_UUID: &str = "00000000-0000-0000-0000-000000000000";
+const PLAYER: &str = "Player";
+
+fn os_name() -> &'static str {
+    if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "osx"
+    } else {
+        "linux"
+    }
+}
+
+fn arch() -> &'static str {
+    if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86"
+    }
+}
+
+fn rules_ok(rules: &Value) -> bool {
+    let Some(arr) = rules.as_array() else { return true };
+    let mut allowed = false;
+    for r in arr {
+        let mut m = true;
+        if let Some(os) = r.get("os") {
+            if let Some(n) = os["name"].as_str() {
+                if n != os_name() {
+                    m = false;
+                }
+            }
+            if let Some(a) = os["arch"].as_str() {
+                if a != arch() {
+                    m = false;
+                }
+            }
+        }
+        if r.get("features").is_some() {
+            m = false;
+        }
+        if m {
+            allowed = r["action"].as_str() == Some("allow");
+        }
+    }
+    allowed
+}
+
+fn fetch(url: &str, dest: &Path) -> Result<(), String> {
+    if dest.exists() {
+        return Ok(());
+    }
+    if let Some(p) = dest.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    let resp = ureq::get(url).call().map_err(|e| e.to_string())?;
+    let tmp = PathBuf::from(format!("{}.part", dest.display()));
+    let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    std::io::copy(&mut resp.into_reader(), &mut f).map_err(|e| e.to_string())?;
+    drop(f);
+    std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
+}
+
+fn par_fetch(jobs: Vec<(String, PathBuf)>, threads: usize, dls: &Downloads, id: u64, ctx: &egui::Context) -> Result<(), String> {
+    mojang::update(dls, id, |d| d.total = jobs.len() as u64);
+    let queue = Arc::new(Mutex::new(jobs));
+    let done = Arc::new(AtomicU64::new(0));
+    let err: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let handles: Vec<_> = (0..threads)
+        .map(|_| {
+            let (queue, done, err, dls, ctx) = (queue.clone(), done.clone(), err.clone(), dls.clone(), ctx.clone());
+            std::thread::spawn(move || loop {
+                if err.lock().unwrap().is_some() {
+                    break;
+                }
+                let job = queue.lock().unwrap().pop();
+                let Some((url, dest)) = job else { break };
+                let mut r = fetch(&url, &dest);
+                if r.is_err() {
+                    r = fetch(&url, &dest);
+                }
+                match r {
+                    Ok(()) => {
+                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        if n % 8 == 0 || n == 1 {
+                            mojang::update(&dls, id, |d| d.done = n);
+                            ctx.request_repaint();
+                        }
+                    }
+                    Err(e) => *err.lock().unwrap() = Some(format!("{url}: {e}")),
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        let _ = h.join();
+    }
+    let total = done.load(Ordering::Relaxed);
+    mojang::update(dls, id, |d| d.done = total);
+    let e = err.lock().unwrap().take();
+    match e {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+fn extract_natives(jar: &Path, out: &Path) -> Result<(), String> {
+    let f = std::fs::File::open(jar).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        let name = e.name().to_string();
+        if e.is_dir() || name.starts_with("META-INF") {
+            continue;
+        }
+        let Some(file_name) = Path::new(&name).file_name() else { continue };
+        let mut o = std::fs::File::create(out.join(file_name)).map_err(|e| e.to_string())?;
+        std::io::copy(&mut e, &mut o).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn subst(s: &str, map: &HashMap<&str, String>) -> String {
+    let mut out = s.to_string();
+    for (k, v) in map {
+        out = out.replace(&format!("${{{k}}}"), v);
+    }
+    out
+}
+
+fn collect_args(v: &Value, key: &str, map: &HashMap<&str, String>) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(arr) = v["arguments"][key].as_array() {
+        for a in arr {
+            match a {
+                Value::String(s) => out.push(subst(s, map)),
+                Value::Object(_) => {
+                    if rules_ok(&a["rules"]) {
+                        match &a["value"] {
+                            Value::String(s) => out.push(subst(s, map)),
+                            Value::Array(l) => {
+                                for s in l.iter().filter_map(|s| s.as_str()) {
+                                    out.push(subst(s, map));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+pub fn stop(running: &Running, id: &str) {
+    if let Some(Some(child)) = running.lock().unwrap().get(id) {
+        let _ = child.lock().unwrap().kill();
+    }
+}
+
+pub fn launch(inst: store::Instance, entry: VersionEntry, dls: Downloads, ctx: egui::Context, logs: Logs, running: Running) {
+    running.lock().unwrap().insert(inst.id.clone(), None);
+    ctx.request_repaint();
+    std::thread::spawn(move || {
+        let log = {
+            let (logs, id, ctx) = (logs.clone(), inst.id.clone(), ctx.clone());
+            move |m: String| {
+                logs.lock().unwrap().entry(id.clone()).or_default().push(m);
+                ctx.request_repaint();
+            }
+        };
+        if let Err(e) = run(&inst, &entry, &dls, &ctx, &log, &running) {
+            log(format!("ERROR: {e}"));
+            running.lock().unwrap().remove(&inst.id);
+            ctx.request_repaint();
+        }
+    });
+}
+
+fn run(
+    inst: &store::Instance,
+    entry: &VersionEntry,
+    dls: &Downloads,
+    ctx: &egui::Context,
+    log: &(impl Fn(String) + Clone + Send + 'static),
+    running: &Running,
+) -> Result<(), String> {
+    let root = store::root();
+    let vdir = store::versions_dir().join(&entry.id);
+    let vjson_path = vdir.join(format!("{}.json", entry.id));
+    std::fs::create_dir_all(&vdir).map_err(|e| e.to_string())?;
+    if !vjson_path.exists() {
+        fetch(&entry.url, &vjson_path)?;
+    }
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&vjson_path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    if v.get("inheritsFrom").is_some() {
+        return Err("modded version json (inheritsFrom) not supported yet".into());
+    }
+    if let Some(j) = v["javaVersion"]["majorVersion"].as_u64() {
+        log(format!("This version needs Java {j}+"));
+    }
+
+    // ---- libraries + client jar ----
+    let libs_dir = root.join("libraries");
+    let mut jobs: Vec<(String, PathBuf)> = Vec::new();
+    let mut cp: Vec<PathBuf> = Vec::new();
+    let mut native_jars: Vec<PathBuf> = Vec::new();
+    for lib in v["libraries"].as_array().ok_or("no libraries")? {
+        if !rules_ok(&lib["rules"]) {
+            continue;
+        }
+        let art = &lib["downloads"]["artifact"];
+        if let (Some(path), Some(url)) = (art["path"].as_str(), art["url"].as_str()) {
+            let dest = libs_dir.join(path);
+            jobs.push((url.to_string(), dest.clone()));
+            cp.push(dest);
+        }
+        if let Some(cls) = lib["natives"][os_name()].as_str() {
+            let cls = cls.replace("${arch}", "64");
+            let n = &lib["downloads"]["classifiers"][cls.as_str()];
+            if let (Some(path), Some(url)) = (n["path"].as_str(), n["url"].as_str()) {
+                let dest = libs_dir.join(path);
+                jobs.push((url.to_string(), dest.clone()));
+                native_jars.push(dest);
+            }
+        }
+    }
+    let client = &v["downloads"]["client"];
+    let jar = store::jar_path(&entry.id);
+    jobs.push((client["url"].as_str().ok_or("no client jar")?.to_string(), jar.clone()));
+    let id = mojang::begin(dls, format!("Libraries {}", entry.id), true);
+    let r = par_fetch(jobs, 8, dls, id, ctx);
+    mojang::finish(dls, id, r.clone());
+    r?;
+    let natives_dir = vdir.join("natives");
+    for nj in &native_jars {
+        extract_natives(nj, &natives_dir)?;
+    }
+    std::fs::create_dir_all(&natives_dir).map_err(|e| e.to_string())?;
+    cp.push(jar);
+
+    // ---- assets ----
+    let assets_root = root.join("assets");
+    let ai = &v["assetIndex"];
+    let ai_id = ai["id"].as_str().ok_or("no assetIndex")?.to_string();
+    let idx_path = assets_root.join("indexes").join(format!("{ai_id}.json"));
+    fetch(ai["url"].as_str().ok_or("no assetIndex url")?, &idx_path)?;
+    let idx: Value = serde_json::from_str(&std::fs::read_to_string(&idx_path).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    let objects = idx["objects"].as_object().ok_or("bad asset index")?;
+    let mut ajobs = Vec::new();
+    for (_, o) in objects {
+        if let Some(h) = o["hash"].as_str() {
+            let p = &h[..2];
+            ajobs.push((
+                format!("https://resources.download.minecraft.net/{p}/{h}"),
+                assets_root.join("objects").join(p).join(h),
+            ));
+        }
+    }
+    let aid = mojang::begin(dls, format!("Assets {ai_id}"), true);
+    let r = par_fetch(ajobs, 16, dls, aid, ctx);
+    mojang::finish(dls, aid, r.clone());
+    r?;
+
+    let game_dir = store::instance_dir(&inst.id);
+    std::fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
+    let virtual_assets = idx["virtual"].as_bool().unwrap_or(false);
+    let to_resources = idx["map_to_resources"].as_bool().unwrap_or(false);
+    if virtual_assets || to_resources {
+        for (name, o) in objects {
+            let Some(h) = o["hash"].as_str() else { continue };
+            let src = assets_root.join("objects").join(&h[..2]).join(h);
+            for (flag, base) in [(virtual_assets, assets_root.join("virtual").join("legacy")), (to_resources, game_dir.join("resources"))] {
+                if !flag {
+                    continue;
+                }
+                let dst = base.join(name);
+                if !dst.exists() {
+                    if let Some(p) = dst.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    let _ = std::fs::copy(&src, &dst);
+                }
+            }
+        }
+    }
+
+    // ---- arguments ----
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let classpath = cp.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(sep);
+    let mut map: HashMap<&str, String> = HashMap::new();
+    map.insert("auth_player_name", PLAYER.into());
+    map.insert("version_name", entry.id.clone());
+    map.insert("game_directory", game_dir.display().to_string());
+    map.insert("assets_root", assets_root.display().to_string());
+    map.insert("assets_index_name", ai_id.clone());
+    map.insert("auth_uuid", OFFLINE_UUID.into());
+    map.insert("auth_access_token", "0".into());
+    map.insert("clientid", "".into());
+    map.insert("auth_xuid", "".into());
+    map.insert("user_type", "legacy".into());
+    map.insert("version_type", v["type"].as_str().unwrap_or("release").into());
+    map.insert("natives_directory", natives_dir.display().to_string());
+    map.insert("launcher_name", "LightLauncher".into());
+    map.insert("launcher_version", "0.2".into());
+    map.insert("classpath", classpath);
+    map.insert("classpath_separator", sep.into());
+    map.insert("library_directory", libs_dir.display().to_string());
+    map.insert("user_properties", "{}".into());
+    map.insert("game_assets", assets_root.join("virtual").join("legacy").display().to_string());
+
+    let mut args: Vec<String> = vec![format!("-Xmx{}M", inst.max_ram)];
+    if v["arguments"].is_object() {
+        args.extend(collect_args(&v, "jvm", &map));
+        args.push(v["mainClass"].as_str().ok_or("no mainClass")?.to_string());
+        args.extend(collect_args(&v, "game", &map));
+    } else {
+        args.push(format!("-Djava.library.path={}", natives_dir.display()));
+        args.push("-cp".into());
+        args.push(map["classpath"].clone());
+        args.push(v["mainClass"].as_str().ok_or("no mainClass")?.to_string());
+        let old = v["minecraftArguments"].as_str().ok_or("no arguments")?;
+        args.extend(old.split_whitespace().map(|s| subst(s, &map)));
+    }
+
+    let java = if inst.java == "java" {
+        std::env::var("JAVA_HOME")
+            .map(|h| format!("{h}/bin/java"))
+            .unwrap_or_else(|_| "java".into())
+    } else {
+        inst.java.clone()
+    };
+    log(format!("Launching with {java}"));
+    let mut cmd = Command::new(&java);
+    cmd.args(&args).current_dir(&game_dir).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("cannot start '{java}': {e}"))?;
+    let out = child.stdout.take();
+    let errp = child.stderr.take();
+    let child = Arc::new(Mutex::new(child));
+    running.lock().unwrap().insert(inst.id.clone(), Some(child.clone()));
+    ctx.request_repaint();
+    fn pump(r: Option<impl Read + Send + 'static>, log: impl Fn(String) + Send + 'static) {
+        if let Some(r) = r {
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in BufReader::new(r).split(b'\n').flatten() {
+                    log(String::from_utf8_lossy(&line).trim_end().to_string());
+                }
+            });
+        }
+    }
+    pump(out, log.clone());
+    pump(errp, log.clone());
+    loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let st = child.lock().unwrap().try_wait();
+        match st {
+            Ok(Some(s)) => {
+                log(format!("Game exited: {s}"));
+                break;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                log(format!("wait error: {e}"));
+                break;
+            }
+        }
+    }
+    running.lock().unwrap().remove(&inst.id);
+    ctx.request_repaint();
+    Ok(())
+}

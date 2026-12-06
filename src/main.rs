@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(deprecated)]
 
+mod launch;
 mod modrinth;
 mod mojang;
 mod store;
@@ -57,7 +58,8 @@ struct App {
     new_kind: usize,
     new_version: String,
     settings_open: bool,
-    logs: HashMap<String, Vec<String>>,
+    logs: launch::Logs,
+    running: launch::Running,
     query: String,
     hits: Shared<Vec<modrinth::Hit>>,
     discover_started: bool,
@@ -181,7 +183,8 @@ impl App {
             new_kind: 0,
             new_version: String::new(),
             settings_open: false,
-            logs: HashMap::new(),
+            logs: Arc::new(Mutex::new(HashMap::new())),
+            running: Arc::new(Mutex::new(HashMap::new())),
             query: String::new(),
             hits: Arc::new(Mutex::new(None)),
             discover_started: false,
@@ -189,7 +192,7 @@ impl App {
     }
 
     fn log(&mut self, id: &str, msg: String) {
-        self.logs.entry(id.to_string()).or_default().push(msg);
+        self.logs.lock().unwrap().entry(id.to_string()).or_default().push(msg);
     }
 
     fn find_entry(&self, v: &str) -> Option<VersionEntry> {
@@ -219,16 +222,16 @@ impl App {
 
     fn play(&mut self, ctx: &egui::Context, id: &str) {
         let Some(inst) = self.instances.iter().find(|i| i.id == id).cloned() else { return };
-        if store::jar_path(&inst.version).exists() {
-            self.log(id, format!("Client jar ready: {}", inst.version));
-            self.log(id, "Launch pipeline (libraries, assets, natives, auth) is not implemented yet. See TODO.md".into());
-        } else if let Some(entry) = self.find_entry(&inst.version) {
-            self.log(id, format!("Downloading client jar {}…", inst.version));
-            mojang::start_client_download(entry, self.downloads.clone(), ctx.clone());
-            self.show_dl = true;
-        } else {
-            self.log(id, "Version manifest not loaded yet.".into());
+        if self.running.lock().unwrap().contains_key(id) {
+            return;
         }
+        let Some(entry) = self.find_entry(&inst.version) else {
+            self.log(id, "Version manifest not loaded yet.".into());
+            return;
+        };
+        self.log(id, format!("Preparing {}…", inst.version));
+        self.show_dl = true;
+        launch::launch(inst, entry, self.downloads.clone(), ctx.clone(), self.logs.clone(), self.running.clone());
     }
 
     fn run_search(&mut self, ctx: &egui::Context) {
@@ -266,10 +269,12 @@ impl App {
                             .rounding(Rounding::same(20.0))
                             .inner_margin(Margin::symmetric(14.0, 6.0))
                             .show(ui, |ui| {
+                                let n = self.running.lock().unwrap().len();
                                 ui.horizontal(|ui| {
                                     let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                                    ui.painter().circle_filled(r.center(), 4.0, MUTED);
-                                    ui.label(RichText::new("No instances running").color(MUTED).size(14.0));
+                                    ui.painter().circle_filled(r.center(), 4.0, if n > 0 { ACCENT } else { MUTED });
+                                    let t = if n == 0 { "No instances running".to_string() } else { format!("{n} running") };
+                                    ui.label(RichText::new(t).color(if n > 0 { ACCENT } else { MUTED }).size(14.0));
                                 });
                             });
                     });
@@ -392,7 +397,8 @@ impl App {
             self.view = View::Home;
             return;
         };
-        let (mut play, mut settings) = (false, false);
+        let (mut play, mut settings, mut stop) = (false, false, false);
+        let is_running = self.running.lock().unwrap().contains_key(id);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
             draw_tile(ui.painter(), rect, &inst.name);
@@ -408,7 +414,14 @@ impl App {
                 if ui.add(Button::new("⚙").min_size(vec2(40.0, 38.0))).on_hover_text("Instance settings").clicked() {
                     settings = true;
                 }
-                if accent_button(ui, "▶  Play").clicked() {
+                if is_running {
+                    let b = Button::new(RichText::new("⏹  Stop").color(Color32::WHITE).size(16.0))
+                        .fill(DANGER)
+                        .min_size(vec2(0.0, 38.0));
+                    if ui.add(b).clicked() {
+                        stop = true;
+                    }
+                } else if accent_button(ui, "▶  Play").clicked() {
                     play = true;
                 }
             });
@@ -494,7 +507,7 @@ impl App {
                 }
             }
             Tab::Logs => {
-                let lines = self.logs.get(id).cloned().unwrap_or_default();
+                let lines = self.logs.lock().unwrap().get(id).cloned().unwrap_or_default();
                 card(ui, |ui| {
                     ScrollArea::vertical().stick_to_bottom(true).max_height(360.0).show(ui, |ui| {
                         if lines.is_empty() {
@@ -509,6 +522,9 @@ impl App {
         }
         if play {
             self.play(ctx, id);
+        }
+        if stop {
+            launch::stop(&self.running, id);
         }
         if settings {
             self.settings_open = true;
@@ -728,6 +744,7 @@ impl App {
                             };
                             ui.add(egui::ProgressBar::new(frac).fill(ACCENT).desired_width(ui.available_width()));
                             let (txt, col) = match &d.status {
+                                Status::Running if d.count => (format!("{} / {} files", d.done, d.total), MUTED),
                                 Status::Running => (format!("{} / {}", fmt_bytes(d.done), fmt_bytes(d.total)), MUTED),
                                 Status::Done => ("Done".to_string(), ACCENT),
                                 Status::Failed(e) => (format!("Failed: {e}"), DANGER),

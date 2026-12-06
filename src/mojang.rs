@@ -28,6 +28,7 @@ pub struct Download {
     pub label: String,
     pub done: u64,
     pub total: u64,
+    pub count: bool, // true: done/total are file counts, false: bytes
     pub status: Status,
 }
 
@@ -58,7 +59,7 @@ pub fn fetch_manifest() -> Result<Vec<VersionEntry>, String> {
         .collect())
 }
 
-fn update(dls: &Downloads, id: u64, f: impl FnOnce(&mut Download)) {
+pub fn update(dls: &Downloads, id: u64, f: impl FnOnce(&mut Download)) {
     if let Ok(mut g) = dls.lock() {
         if let Some(d) = g.iter_mut().find(|d| d.id == id) {
             f(d);
@@ -75,6 +76,7 @@ pub fn start_client_download(entry: VersionEntry, dls: Downloads, ctx: egui::Con
             label: format!("Minecraft {}", entry.id),
             done: 0,
             total: 0,
+            count: false,
             status: Status::Running,
         });
     }
@@ -129,4 +131,21 @@ fn run(entry: &VersionEntry, dls: &Downloads, id: u64, ctx: &egui::Context) -> R
     drop(file);
     std::fs::rename(&tmp, &jar).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn begin(dls: &Downloads, label: String, count: bool) -> u64 {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut g) = dls.lock() {
+        g.push(Download { id, label, done: 0, total: 0, count, status: Status::Running });
+    }
+    id
+}
+
+pub fn finish(dls: &Downloads, id: u64, res: Result<(), String>) {
+    update(dls, id, |d| {
+        d.status = match res {
+            Ok(()) => Status::Done,
+            Err(e) => Status::Failed(e),
+        }
+    });
 }
