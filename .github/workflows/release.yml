@@ -1,11 +1,40 @@
 name: release
 on:
   push:
+    branches: [main]
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: write
+# One release run at a time so two quick pushes cannot pick the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            git fetch --tags --force
+            last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+            last=${last:-v0.1.0}
+            IFS=. read -r maj min pat <<< "${last#v}"
+            tag="v${maj}.${min}.$((pat + 1))"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag"
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -27,7 +56,8 @@ jobs:
       - name: Set version from tag
         shell: bash
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${{ needs.version.outputs.tag }}"
+          v="${v#v}"
           sed -i "0,/^version = \".*\"/s//version = \"$v\"/" Cargo.toml
       - run: cargo build --release
         env:
@@ -36,6 +66,22 @@ jobs:
       - name: Rename asset
         shell: bash
         run: cp "${{ matrix.src }}" "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.asset }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: dist/*
