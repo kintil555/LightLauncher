@@ -2,6 +2,7 @@
 #![allow(deprecated)]
 
 mod auth;
+mod config;
 mod content;
 mod files;
 mod launch;
@@ -109,6 +110,7 @@ struct App {
 }
 
 fn main() -> eframe::Result<()> {
+    config::ensure_file();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("LightLauncher")
@@ -849,10 +851,12 @@ impl App {
         });
         ui.horizontal(|ui| {
             ui.label(RichText::new("CurseForge API key").color(MUTED));
-            let r = ui.add(
+            let cf_env = config::curseforge_key_from_env();
+            let r = ui.add_enabled(
+                !cf_env,
                 egui::TextEdit::singleline(&mut self.cf_input)
                     .password(true)
-                    .hint_text("only needed for CurseForge .zip packs")
+                    .hint_text(if cf_env { "set by LIGHTLAUNCHER_CF_KEY" } else { "only needed for CurseForge .zip packs" })
                     .desired_width(280.0),
             );
             if r.changed() {
@@ -1220,8 +1224,12 @@ impl App {
                         store::save_client_id(&self.client_input);
                     }
                 });
-                let note = if from_env { "Set by LIGHTLAUNCHER_CLIENT_ID." } else { "Saved automatically." };
-                ui.label(RichText::new(note).size(12.0).color(MUTED));
+                let note = if from_env {
+                    "Set by LIGHTLAUNCHER_CLIENT_ID.".to_string()
+                } else {
+                    format!("Saved automatically. Config: {}", config::user_path().display())
+                };
+                ui.label(RichText::new(note.as_str()).size(12.0).color(MUTED));
                 ui.hyperlink_to("Needs an app approved by Mojang", "https://aka.ms/mce-reviewappid");
                 ui.separator();
                 if let Some(a) = &acct {

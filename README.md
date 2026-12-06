@@ -8,10 +8,22 @@ cargo run --release
 
 Font: place *Minecraft Five* (.ttf) in `assets/fonts/`. Status and roadmap: [TODO.md](TODO.md).
 
+## Config (client ID + CurseForge key)
+Copy `lightlauncher.config.example.json` to `lightlauncher.config.json` (next to the exe or in the working dir), or edit `config.json` in the data dir (Windows `%APPDATA%\\LightLauncher`, Linux `~/.local/share/LightLauncher`, macOS `~/Library/Application Support/LightLauncher`; created on first run; the in-app fields write here).
+
+| Field | Where to get it | In-app field | Env var | Build-time embed |
+|---|---|---|---|---|
+| `microsoft_client_id` | Azure Portal -> App registrations | Account window -> Microsoft OAuth Client ID | `LIGHTLAUNCHER_CLIENT_ID` | `LIGHTLAUNCHER_DEFAULT_CLIENT_ID` |
+| `curseforge_api_key` | https://console.curseforge.com | Modpacks page -> CurseForge API key | `LIGHTLAUNCHER_CF_KEY` | `LIGHTLAUNCHER_DEFAULT_CF_KEY` |
+
+Priority: env var > `config.json` > `lightlauncher.config.json` > legacy `client_id.txt` / `curseforge_key.txt` > build-time default. Code: `src/config.rs`.
+
+Embed like the Modrinth App: `LIGHTLAUNCHER_DEFAULT_CLIENT_ID=<id> cargo build --release` (CI: set repo secrets `LL_CLIENT_ID`, `LL_CF_KEY`). A client ID is public; a CurseForge key embedded in a binary is extractable, so prefer a per-user key for it.
+
 ## Microsoft login
 1. Azure Portal -> App registrations -> New registration, account type **Personal Microsoft accounts only**, enable *public client flows*.
 2. Submit the client ID for Mojang approval: https://aka.ms/mce-reviewappid (until approved, login fails with "Invalid app registration").
-3. Paste the client ID in the Account window, saved automatically (or set `LIGHTLAUNCHER_CLIENT_ID`).
+3. Put the client ID in the config (see above).
 
 ## Discover and modpacks
 - Open **Browse content** inside an instance: search is filtered to its Minecraft version and loader, Install goes straight into it (required dependencies included).

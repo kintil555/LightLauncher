@@ -107,31 +107,23 @@ pub fn open_folder(p: &Path) {
 }
 
 pub fn client_id() -> String {
-    if let Ok(v) = std::env::var("LIGHTLAUNCHER_CLIENT_ID") {
-        return v.trim().to_string();
-    }
-    std::fs::read_to_string(root().join("client_id.txt")).map(|s| s.trim().to_string()).unwrap_or_default()
+    crate::config::client_id()
 }
 
 pub fn curseforge_key() -> String {
-    if let Ok(v) = std::env::var("LIGHTLAUNCHER_CF_KEY") {
-        return v.trim().to_string();
-    }
-    std::fs::read_to_string(root().join("curseforge_key.txt")).map(|s| s.trim().to_string()).unwrap_or_default()
+    crate::config::curseforge_key()
 }
 
 pub fn save_curseforge_key(k: &str) {
-    let _ = std::fs::create_dir_all(root());
-    let _ = std::fs::write(root().join("curseforge_key.txt"), k.trim());
+    crate::config::save_curseforge_key(k);
 }
 
 pub fn client_id_from_env() -> bool {
-    std::env::var_os("LIGHTLAUNCHER_CLIENT_ID").is_some()
+    crate::config::client_id_from_env()
 }
 
 pub fn save_client_id(id: &str) {
-    let _ = std::fs::create_dir_all(root());
-    let _ = std::fs::write(root().join("client_id.txt"), id.trim());
+    crate::config::save_client_id(id);
 }
 
 /// Java executable for an instance: explicit path, else JAVA_HOME, else PATH.
