@@ -25,7 +25,7 @@ const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/MinecraftFive.otf");
 
 fn load_font(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert("app".into(), FontData::from_static(FONT_BYTES));
+    fonts.font_data.insert("app".into(), FontData::from_static(FONT_BYTES).tweak(egui::FontTweak { scale: 0.78, ..Default::default() }));
     // Front of the list; egui's built-in fonts stay behind it as fallback for symbols/emoji.
     for fam in [FontFamily::Proportional, FontFamily::Monospace] {
         if let Some(list) = fonts.families.get_mut(&fam) {
