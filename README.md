@@ -8,7 +8,7 @@ Modern Minecraft Java launcher, 100% Rust ([egui](https://github.com/emilk/egui)
 cargo run --release
 ```
 
-Font: place *Minecraft Five* (.ttf) in `assets/fonts/`. Status and roadmap: [TODO.md](TODO.md).
+Font: Minecraft Five, embedded from `assets/fonts/MinecraftFive.otf` (hardcoded via `include_bytes!`). Status and roadmap: [TODO.md](TODO.md).
 
 ## App settings
 Sidebar ⚙: default Java (browse/test, managed runtimes), app file locations (open folders), storage usage with cleanup (cache, unused game versions, orphan instance folders) and moving all app data to another folder (copy with progress, rollback on failure, optional delete of the old folder). The custom location is remembered in `<config dir>/LightLauncher/location.json`.

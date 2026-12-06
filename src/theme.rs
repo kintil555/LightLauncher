@@ -20,36 +20,19 @@ pub const PALETTE: [Color32; 6] = [
     Color32::from_rgb(200, 225, 140),
 ];
 
-/// Loads the first .ttf/.otf found in `assets/fonts` (cwd or next to the exe).
-/// Put "Minecraft Five" (FontStruct #2655924) there.
+/// Hardcoded app font (Minecraft Five (FontStruct)), embedded in the binary. Swap the file to change it.
+const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/MinecraftFive.otf");
+
 fn load_font(ctx: &egui::Context) {
-    let mut dirs = vec![std::path::PathBuf::from("assets/fonts")];
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(d) = exe.parent() {
-            dirs.push(d.join("assets/fonts"));
+    let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert("app".into(), FontData::from_static(FONT_BYTES));
+    // Front of the list; egui's built-in fonts stay behind it as fallback for symbols/emoji.
+    for fam in [FontFamily::Proportional, FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&fam) {
+            list.insert(0, "app".into());
         }
     }
-    for dir in dirs {
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for e in rd.flatten() {
-            let p = e.path();
-            let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
-            if ext != "ttf" && ext != "otf" {
-                continue;
-            }
-            if let Ok(bytes) = std::fs::read(&p) {
-                let mut fonts = FontDefinitions::default();
-                fonts.font_data.insert("mc".into(), FontData::from_owned(bytes));
-                for fam in [FontFamily::Proportional, FontFamily::Monospace] {
-                    if let Some(list) = fonts.families.get_mut(&fam) {
-                        list.insert(0, "mc".into());
-                    }
-                }
-                ctx.set_fonts(fonts);
-                return;
-            }
-        }
-    }
+    ctx.set_fonts(fonts);
 }
 
 pub fn apply(ctx: &egui::Context) {
@@ -58,12 +41,12 @@ pub fn apply(ctx: &egui::Context) {
     v.panel_fill = BG;
     v.window_fill = PANEL;
     v.extreme_bg_color = Color32::from_rgb(10, 13, 18);
-    v.window_rounding = Rounding::same(14.0);
+    v.window_rounding = Rounding::same(16.0);
     v.window_stroke = Stroke::new(1.0, CARD_HOVER);
     v.selection.bg_fill = ACCENT_DIM;
     v.selection.stroke = Stroke::new(1.0, TEXT);
     v.hyperlink_color = ACCENT;
-    let r = Rounding::same(10.0);
+    let r = Rounding::same(12.0);
     v.widgets.noninteractive.rounding = r;
     v.widgets.inactive.rounding = r;
     v.widgets.hovered.rounding = r;
@@ -84,14 +67,14 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.active.weak_bg_fill = ACCENT;
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
-        s.spacing.item_spacing = egui::vec2(10.0, 10.0);
-        s.spacing.interact_size.y = 34.0;
+        s.spacing.item_spacing = egui::vec2(10.0, 12.0);
+        s.spacing.interact_size.y = 36.0;
         s.spacing.scroll.bar_width = 8.0;
         s.spacing.button_padding = egui::vec2(14.0, 8.0);
-        s.text_styles.insert(TextStyle::Heading, FontId::proportional(28.0));
-        s.text_styles.insert(TextStyle::Body, FontId::proportional(16.0));
-        s.text_styles.insert(TextStyle::Button, FontId::proportional(16.0));
-        s.text_styles.insert(TextStyle::Small, FontId::proportional(13.0));
+        s.text_styles.insert(TextStyle::Heading, FontId::proportional(30.0));
+        s.text_styles.insert(TextStyle::Body, FontId::proportional(15.0));
+        s.text_styles.insert(TextStyle::Button, FontId::proportional(15.0));
+        s.text_styles.insert(TextStyle::Small, FontId::proportional(12.5));
         s.text_styles.insert(TextStyle::Monospace, FontId::monospace(14.0));
     });
 }

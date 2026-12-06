@@ -11,6 +11,7 @@ pub struct Hit {
     pub author: String,
     pub downloads: u64,
     pub ptype: String,
+    pub icon: String,
 }
 
 #[derive(Clone)]
@@ -78,6 +79,7 @@ pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Resul
                 author: h["author"].as_str().unwrap_or("").to_string(),
                 downloads: h["downloads"].as_u64().unwrap_or(0),
                 ptype: h["project_type"].as_str().unwrap_or(ptype).to_string(),
+                icon: h["icon_url"].as_str().unwrap_or("").to_string(),
             })
         })
         .collect())

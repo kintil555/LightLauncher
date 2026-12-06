@@ -61,6 +61,7 @@ fn parse_hit(h: &Value, ptype: &str) -> Option<Hit> {
         author: h["authors"][0]["name"].as_str().unwrap_or("").to_string(),
         downloads: h["downloadCount"].as_f64().unwrap_or(0.0) as u64,
         ptype: ptype.to_string(),
+        icon: h["logo"]["thumbnailUrl"].as_str().or_else(|| h["logo"]["url"].as_str()).unwrap_or("").to_string(),
     })
 }
 

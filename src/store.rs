@@ -133,6 +133,14 @@ fn list_dir(dir: PathBuf, dirs_only: bool) -> Vec<String> {
 pub fn mods(id: &str) -> Vec<String> {
     list_dir(instance_dir(id).join("mods"), false)
 }
+/// Entries (files and folders) of an instance sub folder such as `mods`, `resourcepacks`, `shaderpacks`.
+pub fn content(id: &str, folder: &str) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(instance_dir(id).join(folder))
+        .map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| !n.starts_with('.')).collect())
+        .unwrap_or_default();
+    out.sort_by_key(|s| s.to_lowercase());
+    out
+}
 pub fn worlds(id: &str) -> Vec<String> {
     list_dir(instance_dir(id).join("saves"), true)
 }

@@ -9,6 +9,8 @@ mod curseforge;
 mod files;
 mod launch;
 mod hub;
+mod icons;
+mod jarmeta;
 mod loader;
 mod modrinth;
 mod modpack;
@@ -51,6 +53,11 @@ enum View {
     Modpacks,
     Instance(String),
 }
+
+const PER_PAGE: usize = 10;
+
+/// (instance sub folder, label) shown in the instance Content tab; same order as DISC_TYPES.
+const CONTENT_KINDS: [(&str, &str); 3] = [("mods", "Mods"), ("resourcepacks", "Resource packs"), ("shaderpacks", "Shaders")];
 
 const DISC_TYPES: [(&str, &str); 3] = [("mod", "Mods"), ("resourcepack", "Resource packs"), ("shader", "Shaders")];
 
@@ -119,6 +126,11 @@ struct App {
     update_dismissed: bool,
     app_settings: appsettings::SettingsUi,
     app_settings_open: bool,
+    icons: icons::Icons,
+    metas: HashMap<String, jarmeta::Meta>,
+    content_sub: usize,
+    disc_page: usize,
+    pack_page: usize,
 }
 
 fn main() -> eframe::Result<()> {
@@ -219,6 +231,151 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
+/// Pill-shaped tab / filter button.
+fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
+    let (fill, fg) = if selected { (ACCENT, ON_ACCENT) } else { (CARD, TEXT) };
+    ui.add(
+        Button::new(RichText::new(text).color(fg).size(14.0))
+            .fill(fill)
+            .rounding(Rounding::same(20.0))
+            .min_size(vec2(0.0, 32.0)),
+    )
+}
+
+/// Real icon when loaded, else a colored letter tile.
+fn icon_box(ui: &mut Ui, tex: Option<&egui::TextureHandle>, name: &str, size: f32) {
+    match tex {
+        Some(t) => {
+            ui.add(egui::Image::new(t).fit_to_exact_size(vec2(size, size)).rounding(Rounding::same(size * 0.2)));
+        }
+        None => {
+            let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+            draw_tile(ui.painter(), rect, name);
+        }
+    }
+}
+
+/// Search result row: icon, title, author/source, description, and a fixed-width Install button
+/// that can never be pushed out of the card by long text.
+fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth::Hit, label: &str) -> bool {
+    let mut clicked = false;
+    card(ui, |ui| {
+        let (icon, btn_w, gap) = (56.0_f32, 120.0_f32, 14.0_f32);
+        let text_w = (ui.available_width() - icon - btn_w - gap * 2.0 - 4.0).max(140.0);
+        let tex = icons.url(ctx, &h.icon);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            icon_box(ui, tex.as_ref(), &h.title, icon);
+            ui.allocate_ui_with_layout(vec2(text_w, icon), Layout::top_down(Align::LEFT), |ui| {
+                ui.set_width(text_w);
+                let cols = (text_w / 8.0) as usize;
+                ui.label(RichText::new(ellipsize(&h.title, cols)).size(17.0).color(ACCENT));
+                ui.label(
+                    RichText::new(format!("by {}  •  {} downloads  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
+                        .size(12.5)
+                        .color(MUTED),
+                );
+                ui.label(RichText::new(ellipsize(&h.desc, cols * 2)).size(13.5));
+            });
+            ui.vertical(|ui| {
+                ui.add_space((icon - 38.0) / 2.0);
+                let b = Button::new(RichText::new(label).color(ON_ACCENT).size(15.0)).fill(ACCENT);
+                if ui.add_sized(vec2(btn_w, 38.0), b).clicked() {
+                    clicked = true;
+                }
+            });
+        });
+    });
+    clicked
+}
+
+/// Page buttons for `total` results, PER_PAGE per page.
+fn pager(ui: &mut Ui, page: &mut usize, total: usize) {
+    let pages = ((total + PER_PAGE - 1) / PER_PAGE).max(1);
+    if *page >= pages {
+        *page = pages - 1;
+    }
+    ui.horizontal(|ui| {
+        if ui.add_enabled(*page > 0, Button::new("‹ Prev")).clicked() {
+            *page -= 1;
+        }
+        let hi = (page.saturating_sub(2) + 5).min(pages);
+        let lo = hi.saturating_sub(5);
+        for p in lo..hi {
+            if chip(ui, p == *page, &(p + 1).to_string()).clicked() {
+                *page = p;
+            }
+        }
+        if ui.add_enabled(*page + 1 < pages, Button::new("Next ›")).clicked() {
+            *page += 1;
+        }
+        ui.label(RichText::new(format!("{total} results  •  page {} of {pages}", *page + 1)).color(MUTED));
+    });
+}
+
+/// Installed mod / resource pack / shader row with icon and description read from the file.
+/// Returns true when the remove button was clicked.
+#[allow(clippy::too_many_arguments)]
+fn content_row(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    icons: &icons::Icons,
+    metas: &mut HashMap<String, jarmeta::Meta>,
+    budget: &mut usize,
+    dir: &std::path::Path,
+    folder: &str,
+    file: &str,
+) -> bool {
+    let path = dir.join(file);
+    let key = path.to_string_lossy().to_string();
+    if !metas.contains_key(&key) {
+        if *budget == 0 {
+            ctx.request_repaint();
+        } else {
+            *budget -= 1;
+            metas.insert(key.clone(), jarmeta::read(&path, folder));
+        }
+    }
+    let meta = metas.get(&key).cloned();
+    let tex = if meta.is_some() {
+        let (p, f) = (path.clone(), folder.to_string());
+        icons.get(ctx, &format!("file:{key}"), move || jarmeta::icon_bytes(&p, &f))
+    } else {
+        None
+    };
+    let title = meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| file.to_string());
+    let desc = meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default();
+    let mut remove = false;
+    Frame::none()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
+        .rounding(Rounding::same(12.0))
+        .inner_margin(Margin::symmetric(14.0, 10.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let text_w = (ui.available_width() - 44.0 - 34.0 - 28.0 - 4.0).max(120.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                icon_box(ui, tex.as_ref(), &title, 44.0);
+                ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::LEFT), |ui| {
+                    ui.set_width(text_w);
+                    let cols = (text_w / 7.5) as usize;
+                    ui.label(RichText::new(ellipsize(&title, cols)).size(15.5).color(TEXT));
+                    let sub = if desc.is_empty() { file.to_string() } else { desc.clone() };
+                    ui.label(RichText::new(ellipsize(&sub, cols * 2)).size(12.5).color(MUTED));
+                });
+                ui.vertical(|ui| {
+                    ui.add_space(5.0);
+                    let b = Button::new(RichText::new("✕").color(DANGER));
+                    if ui.add_sized(vec2(34.0, 34.0), b).on_hover_text("Remove").clicked() {
+                        remove = true;
+                    }
+                });
+            });
+        });
+    remove
+}
+
 // ---------- app ----------
 
 impl App {
@@ -276,6 +433,11 @@ impl App {
             update_dismissed: false,
             app_settings: appsettings::SettingsUi::new(),
             app_settings_open: false,
+            icons: icons::Icons::default(),
+            metas: HashMap::new(),
+            content_sub: 0,
+            disc_page: 0,
+            pack_page: 0,
         }
     }
 
@@ -382,6 +544,7 @@ impl App {
     }
 
     fn run_search(&mut self, ctx: &egui::Context) {
+        self.disc_page = 0;
         *self.hits.lock().unwrap() = None;
         let ptype = DISC_TYPES[self.disc_type].0;
         let inst = self.discover_instance();
@@ -398,6 +561,7 @@ impl App {
     }
 
     fn run_pack_search(&mut self, ctx: &egui::Context) {
+        self.pack_page = 0;
         *self.pack_hits.lock().unwrap() = None;
         let (hits, q, ctx) = (self.pack_hits.clone(), self.pack_query.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -662,62 +826,68 @@ impl App {
         ui.separator();
         ui.horizontal(|ui| {
             for (t, l) in [(Tab::Content, "Content"), (Tab::Files, "Files"), (Tab::Worlds, "Worlds"), (Tab::Logs, "Logs")] {
-                ui.selectable_value(&mut self.tab, t, l);
+                if chip(ui, self.tab == t, l).clicked() {
+                    self.tab = t;
+                }
             }
         });
         let dir = store::instance_dir(&inst.id);
         match self.tab {
             Tab::Content => {
-                let mods = store::mods(&inst.id);
+                let folder = CONTENT_KINDS[self.content_sub].0;
+                let cdir = dir.join(folder);
+                let mut items = store::content(&inst.id, folder);
+                if folder == "mods" {
+                    items.retain(|n| cdir.join(n).is_file());
+                }
                 let mut remove: Option<String> = None;
                 ui.horizontal(|ui| {
-                    if accent_button(ui, "＋ Add mods").clicked() {
-                        if let Some(files) = rfd::FileDialog::new().add_filter("Mods", &["jar"]).pick_files() {
-                            let mdir = dir.join("mods");
-                            let _ = std::fs::create_dir_all(&mdir);
+                    for (i, (_, l)) in CONTENT_KINDS.iter().enumerate() {
+                        if chip(ui, self.content_sub == i, l).clicked() {
+                            self.content_sub = i;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if accent_button(ui, "＋ Add file").clicked() {
+                        let exts: &[&str] = if folder == "mods" { &["jar"] } else { &["zip"] };
+                        if let Some(files) = rfd::FileDialog::new().add_filter("Content", exts).pick_files() {
+                            let _ = std::fs::create_dir_all(&cdir);
                             for f in files {
                                 if let Some(n) = f.file_name() {
-                                    let _ = std::fs::copy(&f, mdir.join(n));
+                                    let _ = std::fs::copy(&f, cdir.join(n));
                                 }
                             }
                         }
                     }
                     if ui.button("🧭 Browse content").clicked() {
                         self.discover_for = Some(id.to_string());
+                        self.disc_type = self.content_sub;
                         self.discover_started = false;
                         self.view = View::Discover;
                     }
                     if !inst.modpack_id.is_empty() && ui.button("⟳ Update modpack").clicked() {
                         update_pack = true;
                     }
-                    ui.label(RichText::new(format!("{} mods", mods.len())).color(MUTED));
+                    ui.label(RichText::new(format!("{} items", items.len())).color(MUTED));
                 });
-                if mods.is_empty() {
+                if items.is_empty() {
                     card(ui, |ui| {
-                        ui.label(RichText::new("No mods installed. Add .jar files or browse Discover.").color(MUTED));
+                        ui.label(RichText::new("Nothing installed here. Add files or browse content.").color(MUTED));
                     });
                 }
-                ScrollArea::vertical().show(ui, |ui| {
-                    for m in &mods {
-                        Frame::none()
-                            .fill(CARD)
-                            .rounding(Rounding::same(10.0))
-                            .inner_margin(Margin::symmetric(14.0, 8.0))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(m.as_str());
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui.add(Button::new(RichText::new("✕").color(DANGER))).on_hover_text("Remove").clicked() {
-                                            remove = Some(m.clone());
-                                        }
-                                    });
-                                });
-                            });
+                let mut budget = 6usize;
+                ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                    for m in &items {
+                        if content_row(ui, ctx, &self.icons, &mut self.metas, &mut budget, &cdir, folder, m) {
+                            remove = Some(m.clone());
+                        }
                     }
                 });
                 if let Some(m) = remove {
-                    let _ = std::fs::remove_file(dir.join("mods").join(m));
+                    let p = cdir.join(&m);
+                    let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+                    self.metas.remove(&p.to_string_lossy().to_string());
                 }
             }
             Tab::Files => {
@@ -795,7 +965,9 @@ impl App {
         let before = self.disc_type;
         ui.horizontal(|ui| {
             for (i, (_, l)) in DISC_TYPES.iter().enumerate() {
-                ui.selectable_value(&mut self.disc_type, i, *l);
+                if chip(ui, self.disc_type == i, l).clicked() {
+                    self.disc_type = i;
+                }
             }
         });
         if before != self.disc_type {
@@ -833,30 +1005,20 @@ impl App {
                 if hits.is_empty() {
                     ui.label(RichText::new("Nothing found for this version and loader.").color(MUTED));
                 }
-                ScrollArea::vertical().show(ui, |ui| {
-                    for h in hits {
-                        card(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                                draw_tile(ui.painter(), rect, &h.title);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&h.title).size(18.0).color(ACCENT));
-                                    ui.label(
-                                        RichText::new(format!("by {}  •  ⬇ {}  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
-                                            .size(13.0)
-                                            .color(MUTED),
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if accent_button(ui, "⬇ Install").clicked() {
-                                        chosen = Some(h.clone());
-                                    }
-                                });
-                            });
-                            ui.label(ellipsize(&h.desc, 140));
-                        });
+                let pages = ((hits.len() + PER_PAGE - 1) / PER_PAGE).max(1);
+                if self.disc_page >= pages {
+                    self.disc_page = pages - 1;
+                }
+                let start = self.disc_page * PER_PAGE;
+                let max_h = (ui.available_height() - 56.0).max(160.0);
+                ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                    for h in hits.iter().skip(start).take(PER_PAGE) {
+                        if hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
+                            chosen = Some(h.clone());
+                        }
                     }
                 });
+                pager(ui, &mut self.disc_page, hits.len());
             }
         }
         if let Some(h) = chosen {
@@ -923,30 +1085,20 @@ impl App {
                 ui.label(RichText::new(format!("Error: {e}")).color(DANGER));
             }
             Some(Ok(hits)) => {
-                ScrollArea::vertical().show(ui, |ui| {
-                    for h in hits {
-                        card(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                                draw_tile(ui.painter(), rect, &h.title);
-                                ui.vertical(|ui| {
-                                    ui.label(RichText::new(&h.title).size(18.0).color(ACCENT));
-                                    ui.label(
-                                        RichText::new(format!("by {}  •  ⬇ {}  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
-                                            .size(13.0)
-                                            .color(MUTED),
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if accent_button(ui, "⬇ Install").clicked() {
-                                        chosen = Some(h.id.clone());
-                                    }
-                                });
-                            });
-                            ui.label(ellipsize(&h.desc, 140));
-                        });
+                let pages = ((hits.len() + PER_PAGE - 1) / PER_PAGE).max(1);
+                if self.pack_page >= pages {
+                    self.pack_page = pages - 1;
+                }
+                let start = self.pack_page * PER_PAGE;
+                let max_h = (ui.available_height() - 56.0).max(160.0);
+                ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                    for h in hits.iter().skip(start).take(PER_PAGE) {
+                        if hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
+                            chosen = Some(h.id.clone());
+                        }
                     }
                 });
+                pager(ui, &mut self.pack_page, hits.len());
             }
         }
         if let Some(id) = chosen {

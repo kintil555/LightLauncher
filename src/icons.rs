@@ -1,0 +1,94 @@
+//! Async icon cache: downloads / extracts an image on a worker thread, decodes it to a small
+//! texture and hands it back on a later frame.
+use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::{Arc, Mutex};
+
+const MAX_ACTIVE: usize = 6;
+const ICON_PX: u32 = 96;
+
+enum State {
+    Loading,
+    Ready(TextureHandle),
+    Failed,
+}
+
+#[derive(Default)]
+struct Inner {
+    map: HashMap<String, State>,
+    active: usize,
+}
+
+#[derive(Clone, Default)]
+pub struct Icons {
+    inner: Arc<Mutex<Inner>>,
+}
+
+fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let img = img.resize(ICON_PX, ICON_PX, image::imageops::FilterType::Triangle).to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    Ok(ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
+}
+
+fn download(url: &str) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://") {
+        return Err("icon url must be https".into());
+    }
+    let resp = ureq::get(url)
+        .set("User-Agent", "kintil555/LightLauncher/0.2")
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    resp.into_reader().take(3_000_000).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+impl Icons {
+    /// Texture for `key`, or None while loading / on failure. `load` runs once, on a worker thread.
+    pub fn get(
+        &self,
+        ctx: &egui::Context,
+        key: &str,
+        load: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    ) -> Option<TextureHandle> {
+        {
+            let mut g = self.inner.lock().unwrap();
+            match g.map.get(key) {
+                Some(State::Ready(t)) => return Some(t.clone()),
+                Some(State::Loading) | Some(State::Failed) => return None,
+                None => {}
+            }
+            if g.active >= MAX_ACTIVE {
+                ctx.request_repaint();
+                return None;
+            }
+            g.active += 1;
+            g.map.insert(key.to_string(), State::Loading);
+        }
+        let (me, ctx, key) = (self.clone(), ctx.clone(), key.to_string());
+        std::thread::spawn(move || {
+            let st = match load().and_then(|b| decode(&b)) {
+                Ok(img) => State::Ready(ctx.load_texture(format!("icon-{key}"), img, TextureOptions::LINEAR)),
+                Err(_) => State::Failed,
+            };
+            {
+                let mut g = me.inner.lock().unwrap();
+                g.map.insert(key, st);
+                g.active -= 1;
+            }
+            ctx.request_repaint();
+        });
+        None
+    }
+
+    /// Icon from a remote https url (empty url = none).
+    pub fn url(&self, ctx: &egui::Context, url: &str) -> Option<TextureHandle> {
+        if url.is_empty() {
+            return None;
+        }
+        let u = url.to_string();
+        self.get(ctx, url, move || download(&u))
+    }
+}
