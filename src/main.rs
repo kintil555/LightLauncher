@@ -2189,6 +2189,8 @@ impl App {
         };
         const TABS: [&str; 5] = ["General", "Installation", "Window", "Java and memory", "Launch hooks"];
         const W: f32 = 520.0;
+        // Fixed content height: every tab has the same window size, longer tabs scroll.
+        const H: f32 = 380.0;
         let (mut open, mut delete, mut changed, mut duplicate) = (true, false, false, false);
         let mut tab = self.inst_tab.min(TABS.len() as u8 - 1);
         let running = self.running.lock().unwrap().contains_key(&id);
@@ -2213,7 +2215,8 @@ impl App {
             fn wide(s: &mut String) -> egui::TextEdit<'_> {
                 egui::TextEdit::singleline(s).desired_width(f32::INFINITY)
             }
-            ui.scope(|ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(H).min_scrolled_height(H).show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 8.0;
                 match tab {
                     0 => {

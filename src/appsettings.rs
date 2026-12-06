@@ -468,7 +468,13 @@ fn pref_card(ui: &mut Ui, w: f32, selected: bool, glass: bool, dock: u8, acc: eg
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 176.0), Sense::click());
     let hov = resp.hovered();
     let p = ui.painter();
-    p.rect_filled(rect, 14.0, col_card());
+    if theme::glass() {
+        p.rect_filled(rect, 14.0, col_card());
+    } else if selected {
+        crate::skinview::gradient_rrect(p, rect, 14.0, mix(col_card(), acc, 0.22), mix(col_card(), acc, 0.06));
+    } else {
+        crate::skinview::gradient_rrect(p, rect, 14.0, mix(col_card(), egui::Color32::WHITE, 0.05), mix(mix(col_card(), col_bg(), 0.35), col_accent(), 0.06));
+    }
     let border = if selected { Stroke::new(2.0, acc) } else { Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }) };
     p.rect_stroke(rect, 14.0, border, egui::StrokeKind::Inside);
 
@@ -676,12 +682,11 @@ impl SettingsUi {
         }
         self.poll(ctx, instances);
         let screen = ctx.content_rect();
-        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut close = !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
         if theme::scrim(ctx, "app_settings") {
             close = true;
         }
-        ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("app_settings_window")));
 
         let size = vec2((screen.width() - 80.0).clamp(480.0, 860.0), (screen.height() - 80.0).clamp(360.0, 580.0));
         let nav_w = if size.x < 620.0 { 150.0 } else { 200.0 };
@@ -854,7 +859,7 @@ impl SettingsUi {
                     let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
                     let c = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
                     let p = ui.painter();
-                    p.circle_filled(rect.center(), 13.0, c);
+                    theme::paint_button_ex(p, rect.shrink(4.0), 13.0, c, if resp.hovered() { 1.0 } else { 0.0 }, 0.42, 0.22);
                     if cur == rgb {
                         p.circle_stroke(rect.center(), 16.0, Stroke::new(2.0, TEXT));
                     } else if resp.hovered() {
@@ -868,7 +873,10 @@ impl SettingsUi {
                 ui.add_space(8.0);
                 ui.label(RichText::new("Custom").color(MUTED));
                 let mut rgb = cur;
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                let swatch = ui.color_edit_button_srgb(&mut rgb);
+                // The picker keeps its popup; its flat swatch is covered by the same gradient as the buttons.
+                theme::paint_button_ex(ui.painter(), swatch.rect, 10.0, Color32::from_rgb(rgb[0], rgb[1], rgb[2]), if swatch.hovered() { 1.0 } else { 0.0 }, 0.42, 0.22);
+                if swatch.changed() {
                     self.settings.accent = Some(rgb);
                     changed = true;
                 }
