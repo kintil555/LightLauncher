@@ -1,0 +1,96 @@
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+fn d_java() -> String {
+    "java".into()
+}
+fn d_ram() -> u32 {
+    2048
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Instance {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub kind: String,
+    #[serde(default = "d_ram")]
+    pub max_ram: u32,
+    #[serde(default = "d_java")]
+    pub java: String,
+}
+
+pub fn root() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("LightLauncher")
+}
+pub fn instance_dir(id: &str) -> PathBuf {
+    root().join("instances").join(id)
+}
+pub fn versions_dir() -> PathBuf {
+    root().join("versions")
+}
+pub fn jar_path(version: &str) -> PathBuf {
+    versions_dir().join(version).join(format!("{version}.jar"))
+}
+fn file() -> PathBuf {
+    root().join("instances.json")
+}
+
+pub fn load() -> Vec<Instance> {
+    std::fs::read_to_string(file())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save(list: &[Instance]) {
+    let _ = std::fs::create_dir_all(root());
+    if let Ok(s) = serde_json::to_string_pretty(list) {
+        let _ = std::fs::write(file(), s);
+    }
+}
+
+pub fn new_id(name: &str) -> String {
+    let slug: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let t = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{slug}-{t}")
+}
+
+fn list_dir(dir: PathBuf, dirs_only: bool) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().is_dir() == dirs_only)
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|s| s.to_lowercase());
+    out
+}
+
+pub fn mods(id: &str) -> Vec<String> {
+    list_dir(instance_dir(id).join("mods"), false)
+}
+pub fn worlds(id: &str) -> Vec<String> {
+    list_dir(instance_dir(id).join("saves"), true)
+}
+
+pub fn open_folder(p: &Path) {
+    let _ = std::fs::create_dir_all(p);
+    let cmd = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(cmd).arg(p).spawn();
+}

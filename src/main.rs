@@ -1,0 +1,759 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(deprecated)]
+
+mod modrinth;
+mod mojang;
+mod store;
+mod theme;
+
+use eframe::egui::{
+    self, vec2, Align, Align2, Button, Color32, FontId, Frame, Layout, Margin, Order, Painter, Rect, RichText,
+    Rounding, ScrollArea, Sense, Stroke, Ui,
+};
+use mojang::{Downloads, Status, VersionEntry};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use theme::*;
+
+type Shared<T> = Arc<Mutex<Option<Result<T, String>>>>;
+
+const KINDS: [(&str, &str); 4] = [
+    ("release", "Release"),
+    ("snapshot", "Snapshot"),
+    ("old_beta", "Old Beta"),
+    ("old_alpha", "Old Alpha"),
+];
+
+fn kind_label(kind: &str) -> &'static str {
+    KINDS.iter().find(|k| k.0 == kind).map(|k| k.1).unwrap_or("Custom")
+}
+
+#[derive(PartialEq, Clone)]
+enum View {
+    Home,
+    Discover,
+    Skins,
+    Modpacks,
+    Instance(String),
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Tab {
+    Content,
+    Files,
+    Worlds,
+    Logs,
+}
+
+struct App {
+    view: View,
+    tab: Tab,
+    instances: Vec<store::Instance>,
+    manifest: Shared<Vec<VersionEntry>>,
+    downloads: Downloads,
+    show_dl: bool,
+    new_open: bool,
+    new_name: String,
+    new_kind: usize,
+    new_version: String,
+    settings_open: bool,
+    logs: HashMap<String, Vec<String>>,
+    query: String,
+    hits: Shared<Vec<modrinth::Hit>>,
+    discover_started: bool,
+}
+
+fn main() -> eframe::Result<()> {
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("LightLauncher")
+            .with_inner_size([1180.0, 720.0])
+            .with_min_inner_size([860.0, 520.0]),
+        ..Default::default()
+    };
+    eframe::run_native("LightLauncher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}
+
+// ---------- helpers ----------
+
+fn tile_color(name: &str) -> Color32 {
+    let h = name.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    PALETTE[h % PALETTE.len()]
+}
+
+fn draw_tile(p: &Painter, rect: Rect, name: &str) {
+    p.rect_filled(rect, Rounding::same(rect.width() * 0.2), tile_color(name));
+    let ch = name.chars().next().unwrap_or('?').to_uppercase().to_string();
+    p.text(rect.center(), Align2::CENTER_CENTER, ch, FontId::proportional(rect.width() * 0.5), ON_ACCENT);
+}
+
+fn ellipsize(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(max.saturating_sub(1)).collect::<String>())
+    }
+}
+
+fn fmt_bytes(b: u64) -> String {
+    let mb = b as f64 / 1_048_576.0;
+    if mb >= 1.0 {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{:.0} KB", b as f64 / 1024.0)
+    }
+}
+
+fn fmt_num(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1e6)
+    } else if n >= 1_000 {
+        format!("{:.1}K", n as f64 / 1e3)
+    } else {
+        n.to_string()
+    }
+}
+
+fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
+    ui.add(
+        Button::new(RichText::new(text).color(ON_ACCENT).size(16.0))
+            .fill(ACCENT)
+            .min_size(vec2(0.0, 38.0)),
+    )
+}
+
+fn nav(ui: &mut Ui, icon: &str, active: bool, tip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+    let bg = if active {
+        ACCENT
+    } else if resp.hovered() {
+        CARD_HOVER
+    } else {
+        CARD
+    };
+    ui.painter().rect_filled(rect, Rounding::same(12.0), bg);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(22.0),
+        if active { ON_ACCENT } else { TEXT },
+    );
+    resp.on_hover_text(tip)
+}
+
+fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::none()
+        .fill(CARD)
+        .rounding(Rounding::same(14.0))
+        .inner_margin(Margin::same(16.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+// ---------- app ----------
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::apply(&cc.egui_ctx);
+        let manifest: Shared<Vec<VersionEntry>> = Arc::new(Mutex::new(None));
+        {
+            let m = manifest.clone();
+            let ctx = cc.egui_ctx.clone();
+            std::thread::spawn(move || {
+                let r = mojang::fetch_manifest();
+                *m.lock().unwrap() = Some(r);
+                ctx.request_repaint();
+            });
+        }
+        Self {
+            view: View::Home,
+            tab: Tab::Content,
+            instances: store::load(),
+            manifest,
+            downloads: Arc::new(Mutex::new(Vec::new())),
+            show_dl: false,
+            new_open: false,
+            new_name: String::new(),
+            new_kind: 0,
+            new_version: String::new(),
+            settings_open: false,
+            logs: HashMap::new(),
+            query: String::new(),
+            hits: Arc::new(Mutex::new(None)),
+            discover_started: false,
+        }
+    }
+
+    fn log(&mut self, id: &str, msg: String) {
+        self.logs.entry(id.to_string()).or_default().push(msg);
+    }
+
+    fn find_entry(&self, v: &str) -> Option<VersionEntry> {
+        let g = self.manifest.lock().unwrap();
+        let r = match &*g {
+            Some(Ok(l)) => l.iter().find(|e| e.id == v).cloned(),
+            _ => None,
+        };
+        r
+    }
+
+    fn versions_of_kind(&self, kind: &str) -> Vec<VersionEntry> {
+        let g = self.manifest.lock().unwrap();
+        let r = match &*g {
+            Some(Ok(l)) => l.iter().filter(|e| e.kind == kind).cloned().collect(),
+            _ => Vec::new(),
+        };
+        r
+    }
+
+    fn dl_summary(&self) -> (usize, f32) {
+        let g = self.downloads.lock().unwrap();
+        let run: Vec<_> = g.iter().filter(|d| d.status == Status::Running).collect();
+        let (d, t) = run.iter().fold((0u64, 0u64), |a, x| (a.0 + x.done, a.1 + x.total));
+        (run.len(), if t > 0 { d as f32 / t as f32 } else { 0.0 })
+    }
+
+    fn play(&mut self, ctx: &egui::Context, id: &str) {
+        let Some(inst) = self.instances.iter().find(|i| i.id == id).cloned() else { return };
+        if store::jar_path(&inst.version).exists() {
+            self.log(id, format!("Client jar ready: {}", inst.version));
+            self.log(id, "Launch pipeline (libraries, assets, natives, auth) is not implemented yet. See TODO.md".into());
+        } else if let Some(entry) = self.find_entry(&inst.version) {
+            self.log(id, format!("Downloading client jar {}…", inst.version));
+            mojang::start_client_download(entry, self.downloads.clone(), ctx.clone());
+            self.show_dl = true;
+        } else {
+            self.log(id, "Version manifest not loaded yet.".into());
+        }
+    }
+
+    fn run_search(&mut self, ctx: &egui::Context) {
+        *self.hits.lock().unwrap() = None;
+        let (hits, q, ctx) = (self.hits.clone(), self.query.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = modrinth::search(&q);
+            *hits.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+    }
+
+    // ----- panels -----
+
+    fn top_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("top")
+            .exact_height(54.0)
+            .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(18.0, 8.0)))
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.label(RichText::new("LightLauncher").size(22.0).color(ACCENT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let (active, frac) = self.dl_summary();
+                        let btn = if active > 0 {
+                            Button::new(RichText::new(format!("⬇ {}%", (frac * 100.0) as u32)).color(ON_ACCENT))
+                                .fill(ACCENT)
+                        } else {
+                            Button::new("⬇")
+                        };
+                        if ui.add(btn).on_hover_text("Downloads").clicked() {
+                            self.show_dl = !self.show_dl;
+                        }
+                        Frame::none()
+                            .fill(CARD)
+                            .rounding(Rounding::same(20.0))
+                            .inner_margin(Margin::symmetric(14.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                                    ui.painter().circle_filled(r.center(), 4.0, MUTED);
+                                    ui.label(RichText::new("No instances running").color(MUTED).size(14.0));
+                                });
+                            });
+                    });
+                });
+            });
+    }
+
+    fn side_bar(&mut self, ctx: &egui::Context) {
+        let mut goto: Option<View> = None;
+        let mut new = false;
+        egui::SidePanel::left("side")
+            .exact_width(78.0)
+            .resizable(false)
+            .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(10.0, 12.0)))
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    if nav(ui, "⌂", self.view == View::Home, "Home").clicked() {
+                        goto = Some(View::Home);
+                    }
+                    if nav(ui, "🧭", self.view == View::Discover, "Discover").clicked() {
+                        goto = Some(View::Discover);
+                    }
+                    if nav(ui, "👕", self.view == View::Skins, "Player skin").clicked() {
+                        goto = Some(View::Skins);
+                    }
+                    if nav(ui, "📦", self.view == View::Modpacks, "Modpacks").clicked() {
+                        goto = Some(View::Modpacks);
+                    }
+                    ui.separator();
+                    ScrollArea::vertical().max_height(ui.available_height() - 64.0).show(ui, |ui| {
+                        for inst in &self.instances {
+                            let active = self.view == View::Instance(inst.id.clone());
+                            let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+                            if active || resp.hovered() {
+                                ui.painter().rect_stroke(
+                                    rect.expand(2.0),
+                                    Rounding::same(12.0),
+                                    Stroke::new(2.0, if active { ACCENT } else { ACCENT_DIM }),
+                                );
+                            }
+                            draw_tile(ui.painter(), rect, &inst.name);
+                            if resp.on_hover_text(&inst.name).clicked() {
+                                goto = Some(View::Instance(inst.id.clone()));
+                            }
+                        }
+                    });
+                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                        if nav(ui, "＋", false, "New instance").clicked() {
+                            new = true;
+                        }
+                    });
+                });
+            });
+        if let Some(v) = goto {
+            self.view = v;
+        }
+        if new {
+            self.new_open = true;
+        }
+    }
+
+    fn home(&mut self, ui: &mut Ui) {
+        let mut goto = None;
+        let mut new = false;
+        ui.horizontal(|ui| {
+            ui.heading("Your instances");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if accent_button(ui, "＋ New instance").clicked() {
+                    new = true;
+                }
+            });
+        });
+        ui.add_space(6.0);
+        if self.instances.is_empty() {
+            card(ui, |ui| {
+                ui.label(RichText::new("No instances yet. Create one to download any Minecraft version.").color(MUTED));
+            });
+        }
+        ScrollArea::vertical().show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for inst in &self.instances {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(250.0, 100.0), Sense::click());
+                    let rr = Rounding::same(14.0);
+                    let p = ui.painter();
+                    p.rect_filled(rect, rr, if resp.hovered() { CARD_HOVER } else { CARD });
+                    if resp.hovered() {
+                        p.rect_stroke(rect, rr, Stroke::new(1.0, ACCENT_DIM));
+                    }
+                    draw_tile(p, Rect::from_min_size(rect.min + vec2(14.0, 18.0), vec2(64.0, 64.0)), &inst.name);
+                    p.text(
+                        rect.min + vec2(92.0, 36.0),
+                        Align2::LEFT_CENTER,
+                        ellipsize(&inst.name, 13),
+                        FontId::proportional(18.0),
+                        TEXT,
+                    );
+                    p.text(
+                        rect.min + vec2(92.0, 62.0),
+                        Align2::LEFT_CENTER,
+                        format!("{} {}", kind_label(&inst.kind), ellipsize(&inst.version, 12)),
+                        FontId::proportional(13.0),
+                        MUTED,
+                    );
+                    if resp.clicked() {
+                        goto = Some(View::Instance(inst.id.clone()));
+                    }
+                }
+            });
+        });
+        if let Some(v) = goto {
+            self.view = v;
+        }
+        if new {
+            self.new_open = true;
+        }
+    }
+
+    fn instance_page(&mut self, ui: &mut Ui, ctx: &egui::Context, id: &str) {
+        let Some(inst) = self.instances.iter().find(|i| i.id == id).cloned() else {
+            self.view = View::Home;
+            return;
+        };
+        let (mut play, mut settings) = (false, false);
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
+            draw_tile(ui.painter(), rect, &inst.name);
+            ui.vertical(|ui| {
+                ui.heading(inst.name.as_str());
+                let jar = if store::jar_path(&inst.version).exists() { "jar ready" } else { "jar not downloaded" };
+                ui.label(
+                    RichText::new(format!("{} {}  •  {}  •  {} MB", kind_label(&inst.kind), inst.version, jar, inst.max_ram))
+                        .color(MUTED),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(Button::new("⚙").min_size(vec2(40.0, 38.0))).on_hover_text("Instance settings").clicked() {
+                    settings = true;
+                }
+                if accent_button(ui, "▶  Play").clicked() {
+                    play = true;
+                }
+            });
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            for (t, l) in [(Tab::Content, "Content"), (Tab::Files, "Files"), (Tab::Worlds, "Worlds"), (Tab::Logs, "Logs")] {
+                ui.selectable_value(&mut self.tab, t, l);
+            }
+        });
+        let dir = store::instance_dir(&inst.id);
+        match self.tab {
+            Tab::Content => {
+                let mods = store::mods(&inst.id);
+                let mut remove: Option<String> = None;
+                ui.horizontal(|ui| {
+                    if accent_button(ui, "＋ Add mods").clicked() {
+                        if let Some(files) = rfd::FileDialog::new().add_filter("Mods", &["jar"]).pick_files() {
+                            let mdir = dir.join("mods");
+                            let _ = std::fs::create_dir_all(&mdir);
+                            for f in files {
+                                if let Some(n) = f.file_name() {
+                                    let _ = std::fs::copy(&f, mdir.join(n));
+                                }
+                            }
+                        }
+                    }
+                    if ui.button("🧭 Browse content").clicked() {
+                        self.view = View::Discover;
+                    }
+                    ui.label(RichText::new(format!("{} mods", mods.len())).color(MUTED));
+                });
+                if mods.is_empty() {
+                    card(ui, |ui| {
+                        ui.label(RichText::new("No mods installed. Add .jar files or browse Discover.").color(MUTED));
+                    });
+                }
+                ScrollArea::vertical().show(ui, |ui| {
+                    for m in &mods {
+                        Frame::none()
+                            .fill(CARD)
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(Margin::symmetric(14.0, 8.0))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(m.as_str());
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui.add(Button::new(RichText::new("✕").color(DANGER))).on_hover_text("Remove").clicked() {
+                                            remove = Some(m.clone());
+                                        }
+                                    });
+                                });
+                            });
+                    }
+                });
+                if let Some(m) = remove {
+                    let _ = std::fs::remove_file(dir.join("mods").join(m));
+                }
+            }
+            Tab::Files => {
+                card(ui, |ui| {
+                    ui.label(RichText::new(dir.display().to_string()).monospace().color(MUTED));
+                    let jar = store::jar_path(&inst.version);
+                    let size = std::fs::metadata(&jar).map(|m| fmt_bytes(m.len())).unwrap_or_else(|_| "missing".into());
+                    ui.label(format!("Client jar {}: {}", inst.version, size));
+                    if ui.button("📂 Open instance folder").clicked() {
+                        store::open_folder(&dir);
+                    }
+                });
+            }
+            Tab::Worlds => {
+                let worlds = store::worlds(&inst.id);
+                if worlds.is_empty() {
+                    card(ui, |ui| {
+                        ui.label(RichText::new("No worlds yet.").color(MUTED));
+                    });
+                }
+                for w in worlds {
+                    card(ui, |ui| {
+                        ui.label(w);
+                    });
+                }
+            }
+            Tab::Logs => {
+                let lines = self.logs.get(id).cloned().unwrap_or_default();
+                card(ui, |ui| {
+                    ScrollArea::vertical().stick_to_bottom(true).max_height(360.0).show(ui, |ui| {
+                        if lines.is_empty() {
+                            ui.label(RichText::new("No logs yet.").color(MUTED));
+                        }
+                        for l in lines {
+                            ui.label(RichText::new(l).monospace().color(MUTED));
+                        }
+                    });
+                });
+            }
+        }
+        if play {
+            self.play(ctx, id);
+        }
+        if settings {
+            self.settings_open = true;
+        }
+    }
+
+    fn discover(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if !self.discover_started {
+            self.discover_started = true;
+            self.run_search(ctx);
+        }
+        ui.heading("Discover");
+        let mut go = false;
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text("Search mods on Modrinth")
+                    .desired_width(360.0),
+            );
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                go = true;
+            }
+            if accent_button(ui, "Search").clicked() {
+                go = true;
+            }
+        });
+        if go {
+            self.run_search(ctx);
+        }
+        let g = self.hits.lock().unwrap();
+        match &*g {
+            None => {
+                ui.label(RichText::new("Searching…").color(MUTED));
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(format!("Error: {e}")).color(DANGER));
+            }
+            Some(Ok(hits)) => {
+                ScrollArea::vertical().show(ui, |ui| {
+                    for h in hits {
+                        card(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                                draw_tile(ui.painter(), rect, &h.title);
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&h.title).size(18.0).color(ACCENT));
+                                    ui.label(
+                                        RichText::new(format!("by {}  •  ⬇ {}", h.author, fmt_num(h.downloads)))
+                                            .size(13.0)
+                                            .color(MUTED),
+                                    );
+                                });
+                            });
+                            ui.label(ellipsize(&h.desc, 140));
+                        });
+                    }
+                });
+            }
+        }
+    }
+
+    fn placeholder(ui: &mut Ui, title: &str, text: &str) {
+        ui.heading(title);
+        card(ui, |ui| {
+            ui.label(RichText::new(text).color(MUTED));
+        });
+    }
+
+    // ----- windows -----
+
+    fn new_window(&mut self, ctx: &egui::Context) {
+        if !self.new_open {
+            return;
+        }
+        let mut open = true;
+        let mut create = false;
+        let kind_before = self.new_kind;
+        let versions = self.versions_of_kind(KINDS[self.new_kind].0);
+        let loaded = matches!(&*self.manifest.lock().unwrap(), Some(Ok(_)));
+        egui::Window::new("New instance")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(340.0);
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut self.new_name).hint_text("My instance").desired_width(f32::INFINITY));
+                egui::ComboBox::from_label("Type")
+                    .selected_text(KINDS[self.new_kind].1)
+                    .show_ui(ui, |ui| {
+                        for (i, k) in KINDS.iter().enumerate() {
+                            ui.selectable_value(&mut self.new_kind, i, k.1);
+                        }
+                    });
+                if kind_before != self.new_kind || !versions.iter().any(|v| v.id == self.new_version) {
+                    self.new_version = versions.first().map(|v| v.id.clone()).unwrap_or_default();
+                }
+                egui::ComboBox::from_label("Version")
+                    .selected_text(if loaded { self.new_version.as_str() } else { "loading…" })
+                    .show_ui(ui, |ui| {
+                        for v in &versions {
+                            ui.selectable_value(&mut self.new_version, v.id.clone(), v.id.as_str());
+                        }
+                    });
+                ui.add_space(6.0);
+                if accent_button(ui, "Create & download jar").clicked() && !self.new_version.is_empty() {
+                    create = true;
+                }
+            });
+        if create {
+            let name = if self.new_name.trim().is_empty() { "New instance".to_string() } else { self.new_name.trim().to_string() };
+            let inst = store::Instance {
+                id: store::new_id(&name),
+                name,
+                version: self.new_version.clone(),
+                kind: KINDS[self.new_kind].0.to_string(),
+                max_ram: 2048,
+                java: "java".into(),
+            };
+            let id = inst.id.clone();
+            let _ = std::fs::create_dir_all(store::instance_dir(&id).join("mods"));
+            self.instances.push(inst.clone());
+            store::save(&self.instances);
+            if let Some(entry) = self.find_entry(&inst.version) {
+                mojang::start_client_download(entry, self.downloads.clone(), ctx.clone());
+                self.log(&id, format!("Downloading client jar {}…", inst.version));
+                self.show_dl = true;
+            }
+            self.new_name.clear();
+            self.view = View::Instance(id);
+            open = false;
+        }
+        self.new_open = open;
+    }
+
+    fn settings_window(&mut self, ctx: &egui::Context) {
+        if !self.settings_open {
+            return;
+        }
+        let View::Instance(id) = self.view.clone() else {
+            self.settings_open = false;
+            return;
+        };
+        let Some(idx) = self.instances.iter().position(|i| i.id == id) else {
+            self.settings_open = false;
+            return;
+        };
+        let (mut open, mut delete, mut changed) = (true, false, false);
+        egui::Window::new("Instance settings")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(340.0);
+                let inst = &mut self.instances[idx];
+                ui.label("Name");
+                changed |= ui.add(egui::TextEdit::singleline(&mut inst.name).desired_width(f32::INFINITY)).changed();
+                ui.label("Max RAM (MB)");
+                changed |= ui.add(egui::DragValue::new(&mut inst.max_ram).clamp_range(512..=32768).speed(64)).changed();
+                ui.label("Java path");
+                changed |= ui.add(egui::TextEdit::singleline(&mut inst.java).desired_width(f32::INFINITY)).changed();
+                ui.add_space(6.0);
+                if ui.add(Button::new(RichText::new("Delete instance").color(DANGER))).clicked() {
+                    delete = true;
+                }
+            });
+        if changed {
+            store::save(&self.instances);
+        }
+        if delete {
+            let _ = std::fs::remove_dir_all(store::instance_dir(&id));
+            self.instances.remove(idx);
+            store::save(&self.instances);
+            self.view = View::Home;
+            open = false;
+        }
+        self.settings_open = open;
+    }
+
+    fn downloads_popup(&mut self, ctx: &egui::Context) {
+        if !self.show_dl {
+            return;
+        }
+        egui::Area::new(egui::Id::new("dl_popup"))
+            .order(Order::Foreground)
+            .anchor(Align2::RIGHT_TOP, [-16.0, 60.0])
+            .show(ctx, |ui| {
+                Frame::none()
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1.0, CARD_HOVER))
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(Margin::same(14.0))
+                    .show(ui, |ui| {
+                        ui.set_width(340.0);
+                        let mut g = self.downloads.lock().unwrap();
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Downloads").size(18.0).color(ACCENT));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.small_button("Clear finished").clicked() {
+                                    g.retain(|d| d.status == Status::Running);
+                                }
+                            });
+                        });
+                        if g.is_empty() {
+                            ui.label(RichText::new("Nothing downloading.").color(MUTED));
+                        }
+                        for d in g.iter().rev() {
+                            ui.label(d.label.as_str());
+                            let frac = if d.status == Status::Done {
+                                1.0
+                            } else if d.total > 0 {
+                                d.done as f32 / d.total as f32
+                            } else {
+                                0.0
+                            };
+                            ui.add(egui::ProgressBar::new(frac).fill(ACCENT).desired_width(ui.available_width()));
+                            let (txt, col) = match &d.status {
+                                Status::Running => (format!("{} / {}", fmt_bytes(d.done), fmt_bytes(d.total)), MUTED),
+                                Status::Done => ("Done".to_string(), ACCENT),
+                                Status::Failed(e) => (format!("Failed: {e}"), DANGER),
+                            };
+                            ui.label(RichText::new(txt).size(13.0).color(col));
+                        }
+                    });
+            });
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.top_bar(ctx);
+        self.side_bar(ctx);
+        egui::CentralPanel::default()
+            .frame(Frame::none().fill(BG).inner_margin(Margin::same(24.0)))
+            .show(ctx, |ui| match self.view.clone() {
+                View::Home => self.home(ui),
+                View::Discover => self.discover(ui, ctx),
+                View::Skins => App::placeholder(ui, "Player skin", "Skin manager coming soon. See TODO.md"),
+                View::Modpacks => App::placeholder(ui, "Modpacks", "Modpack support coming soon. See TODO.md"),
+                View::Instance(id) => self.instance_page(ui, ctx, &id),
+            });
+        self.new_window(ctx);
+        self.settings_window(ctx);
+        self.downloads_popup(ctx);
+    }
+}
