@@ -149,6 +149,7 @@ fn main() -> eframe::Result<()> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("LightLauncher")
+            .with_decorations(false)
             .with_inner_size([1180.0, 720.0])
             .with_min_inner_size([860.0, 520.0]),
         ..Default::default()
@@ -219,9 +220,30 @@ fn circ_btn(ui: &mut Ui, icon: &str, enabled: bool) -> egui::Response {
     }
 }
 
+/// Custom window control: 0 minimize, 1 maximize, 2 close.
+fn win_btn(ui: &mut Ui, kind: u8) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 36.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect_filled(rect, Rounding::same(8.0), if kind == 2 { DANGER } else { CARD_HOVER });
+    }
+    let c = rect.center();
+    let st = Stroke::new(1.5, TEXT);
+    match kind {
+        0 => p.line_segment([c + vec2(-6.0, 0.0), c + vec2(6.0, 0.0)], st),
+        1 => p.rect_stroke(Rect::from_center_size(c, vec2(11.0, 11.0)), Rounding::same(1.0), st),
+        _ => {
+            p.line_segment([c + vec2(-5.5, -5.5), c + vec2(5.5, 5.5)], st);
+            p.line_segment([c + vec2(-5.5, 5.5), c + vec2(5.5, -5.5)], st);
+        }
+    }
+    resp
+}
+
 /// Dock button: grows slightly and glows while hovered.
-fn dock_btn(ui: &mut Ui, icon: &str, label: &str, active: bool, size: egui::Vec2) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> egui::Response {
+    let size = rect.size();
+    let resp = ui.allocate_rect(rect, Sense::click());
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let body = Rect::from_center_size(rect.center(), (size - vec2(12.0, 8.0)) * (1.0 + 0.12 * t));
     let p = ui.painter();
@@ -240,7 +262,7 @@ fn dock_btn(ui: &mut Ui, icon: &str, label: &str, active: bool, size: egui::Vec2
     let fg = if active { ON_ACCENT } else { TEXT };
     let c = body.center();
     p.text(egui::pos2(c.x, c.y - body.height() * 0.13), Align2::CENTER_CENTER, icon, FontId::proportional(body.height() * 0.42), fg);
-    p.text(egui::pos2(c.x, body.bottom() - body.height() * 0.2), Align2::CENTER_CENTER, label, FontId::proportional(if size.x > 100.0 { 14.0 } else { 12.0 }), fg);
+    p.text(egui::pos2(c.x, body.bottom() - body.height() * 0.2), Align2::CENTER_CENTER, label, FontId::proportional(if size.x > 125.0 { 13.0 } else { 11.0 }), fg);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -977,6 +999,14 @@ impl App {
             .exact_height(60.0)
             .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(18.0, 8.0)))
             .show(ctx, |ui| {
+                let drag = ui.interact(ui.max_rect(), egui::Id::new("titlebar_drag"), Sense::click_and_drag());
+                if drag.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if drag.double_clicked() {
+                    let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!m));
+                }
                 ui.horizontal_centered(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                     gradient_rrect(ui.painter(), r, 9.0, ACCENT, ACCENT_DIM);
@@ -1004,6 +1034,17 @@ impl App {
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if win_btn(ui, 2).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        if win_btn(ui, 1).clicked() {
+                            let m = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!m));
+                        }
+                        if win_btn(ui, 0).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
+                        ui.add_space(6.0);
                         if ui.add(Button::new("⚙").min_size(vec2(44.0, 36.0))).on_hover_text("App settings").clicked() {
                             settings = true;
                         }
@@ -1068,48 +1109,45 @@ impl App {
         let sel_name = sel_id
             .as_ref()
             .and_then(|id| self.instances.iter().find(|i| &i.id == id))
-            .map(|i| ellipsize(&i.name, 13))
+            .map(|i| ellipsize(&i.name, 20))
             .unwrap_or_else(|| "No instance".to_string());
         let is_running = sel_id.as_ref().map(|id| self.running.lock().unwrap().contains_key(id)).unwrap_or(false);
-        let items = [
-            ("🔍", "Discover", matches!(self.view, View::Discover | View::Project), View::Discover, vec2(92.0, 66.0)),
-            ("🏠", "Home", self.view == View::Home, View::Home, vec2(112.0, 88.0)),
-            ("📦", "Instance", matches!(self.view, View::Instances | View::Instance(_)), View::Instances, vec2(92.0, 66.0)),
-        ];
+        let active_of = |v: &View| match v {
+            View::Discover => matches!(self.view, View::Discover | View::Project),
+            View::Home => self.view == View::Home,
+            _ => matches!(self.view, View::Instances | View::Instance(_)),
+        };
+        let acts = [active_of(&View::Discover), active_of(&View::Home), active_of(&View::Instances)];
         egui::TopBottomPanel::bottom("dock")
             .exact_height(120.0)
             .frame(Frame::none().fill(BG))
             .show(ctx, |ui| {
-                let r = ui.max_rect();
-                // centre pill: Discover | Home (biggest) | Instance
-                let pill = Rect::from_center_size(r.center(), vec2(92.0 + 112.0 + 92.0 + 2.0 * 6.0 + 28.0, 100.0));
-                gradient_rrect(ui.painter(), pill, 30.0, PANEL, mix(PANEL, BG, 0.4));
-                ui.painter().rect_stroke(pill, Rounding::same(30.0), Stroke::new(1.0, CARD_HOVER));
-                ui.allocate_ui_at_rect(pill.shrink2(vec2(14.0, 6.0)), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.horizontal_centered(|ui| {
-                        for (icon, label, active, v, size) in &items {
-                            if dock_btn(ui, icon, label, *active, *size).clicked() {
-                                goto = Some(v.clone());
-                            }
-                        }
-                    });
-                });
-                // left pill: instance selector (opens upward) + start button
-                let lp = Rect::from_min_size(egui::pos2(r.left() + 12.0, r.center().y - 34.0), vec2(230.0, 68.0));
-                gradient_rrect(ui.painter(), lp, 24.0, PANEL, mix(PANEL, BG, 0.4));
-                ui.painter().rect_stroke(lp, Rounding::same(24.0), Stroke::new(1.0, CARD_HOVER));
-                let sr = Rect::from_min_size(lp.min + vec2(8.0, 8.0), vec2(150.0, 52.0));
-                let br = Rect::from_min_size(lp.min + vec2(166.0, 8.0), vec2(56.0, 52.0));
+                let c = ui.max_rect().center();
+                let home = Rect::from_center_size(c, vec2(130.0, 88.0));
+                let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 28.0, c.y), vec2(56.0, 52.0));
+                let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 52.0));
+                let disc = Rect::from_center_size(egui::pos2(home.right() + 12.0 + 60.0, c.y), vec2(120.0, 66.0));
+                let inst = Rect::from_center_size(egui::pos2(disc.right() + 6.0 + 60.0, c.y), vec2(120.0, 66.0));
                 sel_rect = sr;
+                for (icon, label, active, v, rect) in [
+                    ("🔍", "Discover", acts[0], View::Discover, disc),
+                    ("🏠", "Home", acts[1], View::Home, home),
+                    ("📦", "Instance", acts[2], View::Instances, inst),
+                ] {
+                    if dock_btn(ui, rect, icon, label, active).clicked() {
+                        goto = Some(v);
+                    }
+                }
+                // instance selector (menu opens upward) + start button
                 let resp = ui.allocate_rect(sr, Sense::click());
                 let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
                 let p = ui.painter();
                 gradient_rrect(p, sr, 16.0, mix(CARD, CARD_HOVER, 0.4 + 0.6 * t), mix(CARD, BG, 0.3));
                 p.rect_stroke(sr, Rounding::same(16.0), Stroke::new(1.0, ACCENT.gamma_multiply(0.6 * t)));
-                p.text(sr.left_top() + vec2(12.0, 15.0), Align2::LEFT_CENTER, "INSTANCE", FontId::proportional(10.0), MUTED);
-                p.text(sr.left_top() + vec2(12.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
-                p.text(sr.right_center() - vec2(14.0, 0.0), Align2::CENTER_CENTER, "▴", FontId::proportional(14.0), MUTED);
+                p.text(sr.left_top() + vec2(16.0, 15.0), Align2::LEFT_CENTER, "INSTANCE", FontId::proportional(10.0), MUTED);
+                p.text(sr.left_top() + vec2(16.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
+                let ac = sr.right_center() - vec2(20.0, 0.0);
+                p.add(egui::Shape::convex_polygon(vec![ac + vec2(-6.0, 3.0), ac + vec2(6.0, 3.0), ac + vec2(0.0, -4.0)], MUTED, Stroke::NONE));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     toggle = true;
                 }
@@ -1195,13 +1233,10 @@ impl App {
         let mut open_skins = false;
         ui.vertical_centered(|ui| {
             ui.add_space(((ui.available_height() - size - 80.0) / 2.0).max(4.0));
-            Frame::none()
-                .fill(Color32::from_black_alpha(190))
-                .rounding(Rounding::same(8.0))
-                .inner_margin(Margin::symmetric(16.0, 6.0))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(who).size(22.0).color(TEXT));
-                });
+            let galley = ui.painter().layout_no_wrap(who, FontId::proportional(22.0), TEXT);
+            let (tag, _) = ui.allocate_exact_size(galley.size() + vec2(32.0, 14.0), Sense::hover());
+            ui.painter().rect_filled(tag, Rounding::same(8.0), Color32::from_black_alpha(190));
+            ui.painter().galley(tag.center() - galley.size() / 2.0, galley, TEXT);
             ui.add_space(6.0);
             open_skins = self.skins.hero_head(ui, ctx, &self.account, size);
             ui.label(RichText::new("Click the head to customize your skin").size(13.0).color(MUTED));

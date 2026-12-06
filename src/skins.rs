@@ -444,10 +444,7 @@ impl SkinsUi {
             ui.label(RichText::new(" Beta ").small().color(ON_ACCENT).background_color(ACCENT_DIM));
         });
         ui.horizontal_top(|ui| {
-            let h = ui.available_height();
-            ScrollArea::vertical().id_source("skins_left").max_height(h).auto_shrink([true, false]).show(ui, |ui| {
-                self.left_panel(ui, ctx, account, signed);
-            });
+            self.left_panel(ui, ctx, account, signed);
             ui.add_space(36.0);
             self.grid(ui, ctx);
         });
@@ -457,7 +454,7 @@ impl SkinsUi {
         ui.vertical(|ui| {
             ui.set_width(280.0);
             ui.label(RichText::new("Preview").size(18.0).strong());
-            let (rect, resp) = ui.allocate_exact_size(vec2(280.0, 380.0), Sense::drag());
+            let (rect, resp) = ui.allocate_exact_size(vec2(280.0, (ui.available_height() - 190.0).clamp(150.0, 380.0)), Sense::drag());
             gradient_rrect(ui.painter(), rect, 16.0, Color32::from_rgb(34, 48, 66), Color32::from_rgb(15, 20, 27));
             ui.painter().rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0, CARD_HOVER));
             let sel = self.selected();
@@ -480,26 +477,28 @@ impl SkinsUi {
             ui.label(RichText::new("Drag to rotate").small().color(MUTED));
             if let Some(e) = &sel {
                 ui.label(RichText::new(ellipsize(&e.name, 26)).size(18.0).strong());
-                ui.horizontal(|ui| {
+            }
+            ui.horizontal_wrapped(|ui| {
+                if let Some(e) = &sel {
                     if ui.button("✏ Edit").clicked() {
                         self.open_edit(ctx, &e.id);
                     }
                     if ui.button("Change cape").clicked() {
                         self.open_edit(ctx, &e.id);
                     }
-                });
-            }
-            let can_apply = signed && !self.busy && sel.is_some();
-            let label = if self.busy { "Applying…" } else { "Apply to account" };
-            if ui.add_enabled(can_apply, Button::new(RichText::new(label).color(ON_ACCENT)).fill(ACCENT)).clicked() {
-                self.apply(ctx, account);
-            }
+                }
+                let can_apply = signed && !self.busy && sel.is_some();
+                let label = if self.busy { "Applying…" } else { "Apply to account" };
+                if ui.add_enabled(can_apply, Button::new(RichText::new(label).color(ON_ACCENT)).fill(ACCENT)).clicked() {
+                    self.apply(ctx, account);
+                }
+                if self.acct_skin.is_some() && ui.button("Import current skin").clicked() {
+                    let name = if self.acct_name.is_empty() { "Current skin".to_string() } else { self.acct_name.clone() };
+                    self.import_current(&name);
+                }
+            });
             if !signed {
                 ui.label(RichText::new("Sign in to apply skins and use capes.").small().color(MUTED));
-            }
-            if self.acct_skin.is_some() && ui.button("Import current skin").clicked() {
-                let name = if self.acct_name.is_empty() { "Current skin".to_string() } else { self.acct_name.clone() };
-                self.import_current(&name);
             }
             if let Some((ok, m)) = &self.msg {
                 ui.label(RichText::new(m).small().color(if *ok { ACCENT } else { DANGER }));
