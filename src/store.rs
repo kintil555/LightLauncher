@@ -21,6 +21,10 @@ pub struct Instance {
     pub loader: String,
     #[serde(default)]
     pub loader_version: String,
+    #[serde(default)]
+    pub modpack_id: String,
+    #[serde(default)]
+    pub modpack_version: String,
     #[serde(default = "d_ram")]
     pub max_ram: u32,
     #[serde(default = "d_java")]
@@ -107,6 +111,18 @@ pub fn client_id() -> String {
         return v.trim().to_string();
     }
     std::fs::read_to_string(root().join("client_id.txt")).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+pub fn curseforge_key() -> String {
+    if let Ok(v) = std::env::var("LIGHTLAUNCHER_CF_KEY") {
+        return v.trim().to_string();
+    }
+    std::fs::read_to_string(root().join("curseforge_key.txt")).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+pub fn save_curseforge_key(k: &str) {
+    let _ = std::fs::create_dir_all(root());
+    let _ = std::fs::write(root().join("curseforge_key.txt"), k.trim());
 }
 
 pub fn client_id_from_env() -> bool {

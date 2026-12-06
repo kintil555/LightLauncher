@@ -2,9 +2,12 @@
 #![allow(deprecated)]
 
 mod auth;
+mod content;
+mod files;
 mod launch;
 mod loader;
 mod modrinth;
+mod modpack;
 mod mojang;
 mod store;
 mod theme;
@@ -38,6 +41,24 @@ enum View {
     Skins,
     Modpacks,
     Instance(String),
+}
+
+const DISC_TYPES: [(&str, &str); 3] = [("mod", "Mods"), ("resourcepack", "Resource packs"), ("shader", "Shaders")];
+
+/// Content waiting for the person to choose (or create) a target instance.
+#[derive(Clone)]
+struct InstallPick {
+    project: String,
+    title: String,
+    ptype: String,
+    sel: usize,
+}
+
+struct PackPick {
+    project: String,
+    update: Option<String>,
+    versions: Shared<Vec<modrinth::Version>>,
+    sel: usize,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -74,6 +95,17 @@ struct App {
     query: String,
     hits: Shared<Vec<modrinth::Hit>>,
     discover_started: bool,
+    /// Instance whose version/loader Discover filters by and installs into.
+    discover_for: Option<String>,
+    disc_type: usize,
+    install_pick: Option<InstallPick>,
+    pending_mod: Option<InstallPick>,
+    pack_query: String,
+    pack_hits: Shared<Vec<modrinth::Hit>>,
+    pack_started: bool,
+    pack_pick: Option<PackPick>,
+    pending: modpack::Pending,
+    cf_input: String,
 }
 
 fn main() -> eframe::Result<()> {
@@ -207,6 +239,16 @@ impl App {
             query: String::new(),
             hits: Arc::new(Mutex::new(None)),
             discover_started: false,
+            discover_for: None,
+            disc_type: 0,
+            install_pick: None,
+            pending_mod: None,
+            pack_query: String::new(),
+            pack_hits: Arc::new(Mutex::new(None)),
+            pack_started: false,
+            pack_pick: None,
+            pending: Arc::new(Mutex::new(Vec::new())),
+            cf_input: store::curseforge_key(),
         }
     }
 
@@ -299,14 +341,63 @@ impl App {
         launch::launch(inst, entry, self.downloads.clone(), ctx.clone(), self.logs.clone(), self.running.clone());
     }
 
+    fn discover_instance(&self) -> Option<store::Instance> {
+        let id = self.discover_for.as_ref()?;
+        self.instances.iter().find(|i| &i.id == id).cloned()
+    }
+
     fn run_search(&mut self, ctx: &egui::Context) {
         *self.hits.lock().unwrap() = None;
+        let ptype = DISC_TYPES[self.disc_type].0;
+        let inst = self.discover_instance();
+        let (mc, loaders) = match &inst {
+            Some(i) => (Some(i.version.clone()), content::loaders_for(i, ptype)),
+            None => (None, Vec::new()),
+        };
         let (hits, q, ctx) = (self.hits.clone(), self.query.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let r = modrinth::search(&q);
+            let r = modrinth::search(&q, ptype, mc.as_deref(), &loaders);
             *hits.lock().unwrap() = Some(r);
             ctx.request_repaint();
         });
+    }
+
+    fn run_pack_search(&mut self, ctx: &egui::Context) {
+        *self.pack_hits.lock().unwrap() = None;
+        let (hits, q, ctx) = (self.pack_hits.clone(), self.pack_query.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = modrinth::search(&q, "modpack", None, &[]);
+            *hits.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+    }
+
+    fn open_pick(&mut self, ctx: &egui::Context, project: String, update: Option<String>) {
+        let versions: Shared<Vec<modrinth::Version>> = Arc::new(Mutex::new(None));
+        let (slot, p, ctx) = (versions.clone(), project.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = modrinth::versions(&p, None, &[]);
+            *slot.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+        self.pack_pick = Some(PackPick { project, update, versions, sel: 0 });
+    }
+
+    fn modpack_env(&self, ctx: &egui::Context) -> modpack::Env {
+        modpack::Env {
+            manifest: self.manifest.clone(),
+            dls: self.downloads.clone(),
+            ctx: ctx.clone(),
+            logs: self.logs.clone(),
+            running: self.running.clone(),
+            pending: self.pending.clone(),
+        }
+    }
+
+    fn install_content(&mut self, ctx: &egui::Context, inst: store::Instance, p: &InstallPick) {
+        self.log(&inst.id, format!("Installing {}…", p.title));
+        self.show_dl = true;
+        content::install(inst, p.project.clone(), p.title.clone(), p.ptype.clone(), self.downloads.clone(), ctx.clone(), self.logs.clone());
     }
 
     // ----- panels -----
@@ -401,6 +492,10 @@ impl App {
                 });
             });
         if let Some(v) = goto {
+            if v == View::Discover {
+                self.discover_for = None;
+                self.discover_started = false;
+            }
             self.view = v;
         }
         if new {
@@ -473,7 +568,7 @@ impl App {
             self.view = View::Home;
             return;
         };
-        let (mut play, mut settings, mut stop) = (false, false, false);
+        let (mut play, mut settings, mut stop, mut update_pack) = (false, false, false, false);
         let is_running = self.running.lock().unwrap().contains_key(id);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
@@ -537,7 +632,12 @@ impl App {
                         }
                     }
                     if ui.button("🧭 Browse content").clicked() {
+                        self.discover_for = Some(id.to_string());
+                        self.discover_started = false;
                         self.view = View::Discover;
+                    }
+                    if !inst.modpack_id.is_empty() && ui.button("⟳ Update modpack").clicked() {
+                        update_pack = true;
                     }
                     ui.label(RichText::new(format!("{} mods", mods.len())).color(MUTED));
                 });
@@ -607,6 +707,9 @@ impl App {
                 });
             }
         }
+        if update_pack {
+            self.open_pick(ctx, inst.modpack_id.clone(), Some(id.to_string()));
+        }
         if play {
             self.play(ctx, id);
         }
@@ -623,12 +726,34 @@ impl App {
             self.discover_started = true;
             self.run_search(ctx);
         }
+        let target = self.discover_instance();
+        if target.is_none() {
+            self.discover_for = None;
+        }
         ui.heading("Discover");
-        let mut go = false;
+        let (mut go, mut clear) = (false, false);
+        if let Some(t) = &target {
+            ui.horizontal(|ui| {
+                let l = if t.loader == "vanilla" { "Vanilla".to_string() } else { loader::label(&t.loader).to_string() };
+                ui.label(RichText::new(format!("Installing into {}  •  {l} {}", t.name, t.version)).color(ACCENT));
+                if ui.small_button("✕ Any instance").clicked() {
+                    clear = true;
+                }
+            });
+        }
+        let before = self.disc_type;
+        ui.horizontal(|ui| {
+            for (i, (_, l)) in DISC_TYPES.iter().enumerate() {
+                ui.selectable_value(&mut self.disc_type, i, *l);
+            }
+        });
+        if before != self.disc_type {
+            go = true;
+        }
         ui.horizontal(|ui| {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Search mods on Modrinth")
+                    .hint_text("Search on Modrinth")
                     .desired_width(360.0),
             );
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -641,8 +766,112 @@ impl App {
         if go {
             self.run_search(ctx);
         }
-        let g = self.hits.lock().unwrap();
-        match &*g {
+        let state = self.hits.lock().unwrap().clone();
+        let mut chosen: Option<modrinth::Hit> = None;
+        match &state {
+            None => {
+                ui.label(RichText::new("Searching…").color(MUTED));
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(format!("Error: {e}")).color(DANGER));
+            }
+            Some(Ok(hits)) => {
+                if hits.is_empty() {
+                    ui.label(RichText::new("Nothing found for this version and loader.").color(MUTED));
+                }
+                ScrollArea::vertical().show(ui, |ui| {
+                    for h in hits {
+                        card(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let (rect, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                                draw_tile(ui.painter(), rect, &h.title);
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&h.title).size(18.0).color(ACCENT));
+                                    ui.label(
+                                        RichText::new(format!("by {}  •  ⬇ {}", h.author, fmt_num(h.downloads)))
+                                            .size(13.0)
+                                            .color(MUTED),
+                                    );
+                                });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if accent_button(ui, "⬇ Install").clicked() {
+                                        chosen = Some(h.clone());
+                                    }
+                                });
+                            });
+                            ui.label(ellipsize(&h.desc, 140));
+                        });
+                    }
+                });
+            }
+        }
+        if let Some(h) = chosen {
+            let p = InstallPick { project: h.id, title: h.title, ptype: h.ptype, sel: 0 };
+            if let Some(t) = target {
+                self.install_content(ctx, t, &p);
+            } else if self.instances.is_empty() {
+                self.pending_mod = Some(p);
+                self.new_open = true;
+            } else {
+                self.install_pick = Some(p);
+            }
+        }
+        if clear {
+            self.discover_for = None;
+            self.discover_started = false;
+        }
+    }
+
+    fn modpacks(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if !self.pack_started {
+            self.pack_started = true;
+            self.run_pack_search(ctx);
+        }
+        ui.heading("Modpacks");
+        let (mut go, mut import) = (false, false);
+        ui.horizontal(|ui| {
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.pack_query)
+                    .hint_text("Search modpacks on Modrinth")
+                    .desired_width(320.0),
+            );
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                go = true;
+            }
+            if accent_button(ui, "Search").clicked() {
+                go = true;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button("📥 Import .mrpack / CurseForge .zip").clicked() {
+                    import = true;
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("CurseForge API key").color(MUTED));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut self.cf_input)
+                    .password(true)
+                    .hint_text("only needed for CurseForge .zip packs")
+                    .desired_width(280.0),
+            );
+            if r.changed() {
+                store::save_curseforge_key(&self.cf_input);
+            }
+            ui.hyperlink_to("get a key", "https://console.curseforge.com");
+        });
+        if go {
+            self.run_pack_search(ctx);
+        }
+        if import {
+            if let Some(p) = rfd::FileDialog::new().add_filter("Modpack", &["mrpack", "zip"]).pick_file() {
+                modpack::start(modpack::Source::File(p), None, self.modpack_env(ctx));
+                self.show_dl = true;
+            }
+        }
+        let state = self.pack_hits.lock().unwrap().clone();
+        let mut chosen: Option<String> = None;
+        match &state {
             None => {
                 ui.label(RichText::new("Searching…").color(MUTED));
             }
@@ -664,12 +893,127 @@ impl App {
                                             .color(MUTED),
                                     );
                                 });
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if accent_button(ui, "⬇ Install").clicked() {
+                                        chosen = Some(h.id.clone());
+                                    }
+                                });
                             });
                             ui.label(ellipsize(&h.desc, 140));
                         });
                     }
                 });
             }
+        }
+        if let Some(id) = chosen {
+            self.open_pick(ctx, id, None);
+        }
+    }
+
+    // ----- install windows -----
+
+    fn dest_window(&mut self, ctx: &egui::Context) {
+        let Some(mut pick) = self.install_pick.take() else { return };
+        if self.instances.is_empty() {
+            return;
+        }
+        let (mut open, mut go, mut new) = (true, false, false);
+        if pick.sel >= self.instances.len() {
+            pick.sel = 0;
+        }
+        egui::Window::new("Install to…")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                ui.label(RichText::new(pick.title.as_str()).size(18.0).color(ACCENT));
+                ui.label(RichText::new("Choose where this goes.").color(MUTED));
+                let cur = &self.instances[pick.sel];
+                egui::ComboBox::from_label("Instance")
+                    .selected_text(format!("{} ({} {})", cur.name, loader::label(&cur.loader), cur.version))
+                    .show_ui(ui, |ui| {
+                        for (i, inst) in self.instances.iter().enumerate() {
+                            let t = format!("{} ({} {})", inst.name, loader::label(&inst.loader), inst.version);
+                            ui.selectable_value(&mut pick.sel, i, t);
+                        }
+                    });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if accent_button(ui, "Install").clicked() {
+                        go = true;
+                    }
+                    if ui.button("＋ New instance").clicked() {
+                        new = true;
+                    }
+                });
+            });
+        if go {
+            let inst = self.instances[pick.sel].clone();
+            self.install_content(ctx, inst, &pick);
+            open = false;
+        }
+        if new {
+            self.pending_mod = Some(pick.clone());
+            self.new_open = true;
+            open = false;
+        }
+        if open {
+            self.install_pick = Some(pick);
+        }
+    }
+
+    fn pick_window(&mut self, ctx: &egui::Context) {
+        let Some(pick) = self.pack_pick.as_mut() else { return };
+        let (project, update_id) = (pick.project.clone(), pick.update.clone());
+        let updating = update_id.is_some();
+        let (mut open, mut install) = (true, None::<modrinth::Version>);
+        egui::Window::new(if updating { "Update modpack" } else { "Install modpack" })
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                let g = pick.versions.lock().unwrap();
+                match &*g {
+                    None => {
+                        ui.label(RichText::new("Loading versions…").color(MUTED));
+                    }
+                    Some(Err(e)) => {
+                        ui.label(RichText::new(e.as_str()).color(DANGER));
+                    }
+                    Some(Ok(l)) if l.is_empty() => {
+                        ui.label(RichText::new("No versions published.").color(MUTED));
+                    }
+                    Some(Ok(l)) => {
+                        if pick.sel >= l.len() {
+                            pick.sel = 0;
+                        }
+                        egui::ComboBox::from_label("Version")
+                            .selected_text(ellipsize(&l[pick.sel].label(), 46))
+                            .show_ui(ui, |ui| {
+                                for (i, v) in l.iter().enumerate() {
+                                    ui.selectable_value(&mut pick.sel, i, v.label());
+                                }
+                            });
+                        ui.add_space(6.0);
+                        if accent_button(ui, if updating { "Update" } else { "Install" }).clicked() {
+                            install = Some(l[pick.sel].clone());
+                        }
+                    }
+                }
+            });
+        if let Some(v) = install {
+            let upd = update_id.and_then(|id| self.instances.iter().find(|i| i.id == id).cloned());
+            let src = modpack::Source::Url { url: v.url, filename: v.filename, project, version: v.id };
+            modpack::start(src, upd, self.modpack_env(ctx));
+            self.show_dl = true;
+            open = false;
+        }
+        if !open {
+            self.pack_pick = None;
         }
     }
 
@@ -771,6 +1115,8 @@ impl App {
                 kind: KINDS[self.new_kind].0.to_string(),
                 loader: loader::LOADERS[self.new_loader].0.to_string(),
                 loader_version: if self.new_loader == 0 { String::new() } else { self.new_loader_version.clone() },
+                modpack_id: String::new(),
+                modpack_version: String::new(),
                 max_ram: 2048,
                 java: "java".into(),
             };
@@ -782,11 +1128,17 @@ impl App {
                 self.install_instance(ctx, inst.clone(), entry);
                 self.show_dl = true;
             }
+            if let Some(p) = self.pending_mod.take() {
+                self.install_content(ctx, inst.clone(), &p);
+            }
             self.new_name.clear();
             self.view = View::Instance(id);
             open = false;
         }
         self.new_open = open;
+        if !open {
+            self.pending_mod = None;
+        }
     }
 
     fn settings_window(&mut self, ctx: &egui::Context) {
@@ -976,6 +1328,16 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let fresh: Vec<store::Instance> = std::mem::take(&mut *self.pending.lock().unwrap());
+        if !fresh.is_empty() {
+            for i in fresh {
+                match self.instances.iter_mut().find(|x| x.id == i.id) {
+                    Some(x) => *x = i,
+                    None => self.instances.push(i),
+                }
+            }
+            store::save(&self.instances);
+        }
         self.top_bar(ctx);
         self.side_bar(ctx);
         egui::CentralPanel::default()
@@ -984,10 +1346,12 @@ impl eframe::App for App {
                 View::Home => self.home(ui),
                 View::Discover => self.discover(ui, ctx),
                 View::Skins => App::placeholder(ui, "Player skin", "Skin manager coming soon. See TODO.md"),
-                View::Modpacks => App::placeholder(ui, "Modpacks", "Modpack support coming soon. See TODO.md"),
+                View::Modpacks => self.modpacks(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
         self.new_window(ctx);
+        self.dest_window(ctx);
+        self.pick_window(ctx);
         self.settings_window(ctx);
         self.account_window(ctx);
         self.downloads_popup(ctx);

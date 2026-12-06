@@ -18,8 +18,8 @@
 - [ ] Put Minecraft Five font (FontStruct #2655924) in `assets/fonts/` (loaded at runtime; embed with `include_bytes!`)
 - [ ] Java runtime detection / auto download (Adoptium)
 - [ ] Multiple accounts / account switcher, token storage in OS keyring
-- [ ] Discover: install mod/modpack/resource pack/shader from Modrinth (version + loader filter, dependencies)
-- [ ] Modpacks: import .mrpack / CurseForge zip, update/switch version
+- [x] Discover: install mod / resource pack / shader from Modrinth, auto-filtered by instance version + loader, required dependencies, SHA1 check; outside an instance it asks for (or creates) the target instance
+- [x] Modpacks: Modrinth search + install, import .mrpack / CurseForge .zip (needs free CurseForge API key), update/switch version
 - [ ] Skins: preview + upload via Mojang API
 - [ ] Resource packs, shaders, datapacks tabs
 - [ ] Share/export instance, instance icons, sort/search on Home

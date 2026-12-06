@@ -1,32 +1,159 @@
 use serde_json::Value;
 
+const API: &str = "https://api.modrinth.com/v2";
+const UA: &str = "kintil555/LightLauncher/0.2";
+
 #[derive(Clone)]
 pub struct Hit {
+    pub id: String,
     pub title: String,
     pub desc: String,
     pub author: String,
     pub downloads: u64,
+    pub ptype: String,
 }
 
-pub fn search(q: &str) -> Result<Vec<Hit>, String> {
-    let body = ureq::get("https://api.modrinth.com/v2/search")
-        .set("User-Agent", "kintil555/LightLauncher/0.1")
-        .query("query", q)
-        .query("limit", "24")
-        .query("facets", r#"[["project_type:mod"]]"#)
-        .call()
-        .map_err(|e| e.to_string())?
-        .into_string()
-        .map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+#[derive(Clone)]
+pub struct Dep {
+    pub project: Option<String>,
+    pub version: Option<String>,
+    pub required: bool,
+}
+
+#[derive(Clone)]
+pub struct Version {
+    pub id: String,
+    pub project: String,
+    pub name: String,
+    pub number: String,
+    pub vtype: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub url: String,
+    pub filename: String,
+    pub sha1: Option<String>,
+    pub deps: Vec<Dep>,
+}
+
+impl Version {
+    pub fn label(&self) -> String {
+        let mc = self.game_versions.last().map(String::as_str).unwrap_or("?");
+        let title = if self.name.is_empty() { &self.number } else { &self.name };
+        format!("{title}  ({mc}, {})", self.loaders.join("/"))
+    }
+}
+
+fn get(path: &str, query: &[(&str, &str)]) -> Result<Value, String> {
+    let mut req = ureq::get(&format!("{API}{path}")).set("User-Agent", UA);
+    for (k, v) in query {
+        req = req.query(k, v);
+    }
+    let body = req.call().map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
+    serde_json::from_str(&body).map_err(|e| e.to_string())
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// Search by project type; `mc` / `loaders` narrow results to an instance.
+pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec<Hit>, String> {
+    let mut facets = vec![vec![format!("project_type:{ptype}")]];
+    if let Some(mc) = mc {
+        facets.push(vec![format!("versions:{mc}")]);
+    }
+    if !loaders.is_empty() {
+        facets.push(loaders.iter().map(|l| format!("categories:{l}")).collect());
+    }
+    let facets = serde_json::to_string(&facets).map_err(|e| e.to_string())?;
+    let v = get("/search", &[("query", q), ("limit", "24"), ("facets", &facets)])?;
     let hits = v["hits"].as_array().ok_or("bad response")?;
     Ok(hits
         .iter()
-        .map(|h| Hit {
-            title: h["title"].as_str().unwrap_or("?").to_string(),
-            desc: h["description"].as_str().unwrap_or("").to_string(),
-            author: h["author"].as_str().unwrap_or("").to_string(),
-            downloads: h["downloads"].as_u64().unwrap_or(0),
+        .filter_map(|h| {
+            Some(Hit {
+                id: h["project_id"].as_str()?.to_string(),
+                title: h["title"].as_str().unwrap_or("?").to_string(),
+                desc: h["description"].as_str().unwrap_or("").to_string(),
+                author: h["author"].as_str().unwrap_or("").to_string(),
+                downloads: h["downloads"].as_u64().unwrap_or(0),
+                ptype: h["project_type"].as_str().unwrap_or(ptype).to_string(),
+            })
         })
         .collect())
+}
+
+fn parse_version(v: &Value) -> Option<Version> {
+    let files = v["files"].as_array()?;
+    let f = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| files.first())?;
+    let deps = v["dependencies"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|d| Dep {
+                    project: d["project_id"].as_str().map(String::from),
+                    version: d["version_id"].as_str().map(String::from),
+                    required: d["dependency_type"].as_str() == Some("required"),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Version {
+        id: v["id"].as_str()?.to_string(),
+        project: v["project_id"].as_str()?.to_string(),
+        name: v["name"].as_str().unwrap_or("").to_string(),
+        number: v["version_number"].as_str().unwrap_or("").to_string(),
+        vtype: v["version_type"].as_str().unwrap_or("release").to_string(),
+        game_versions: strings(&v["game_versions"]),
+        loaders: strings(&v["loaders"]),
+        url: f["url"].as_str()?.to_string(),
+        filename: f["filename"].as_str()?.to_string(),
+        sha1: f["hashes"]["sha1"].as_str().map(String::from),
+        deps,
+    })
+}
+
+/// Versions of a project, newest first, optionally filtered by game version and loaders.
+pub fn versions(project: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec<Version>, String> {
+    let mut q: Vec<(&str, String)> = Vec::new();
+    if let Some(mc) = mc {
+        q.push(("game_versions", serde_json::to_string(&[mc]).unwrap_or_default()));
+    }
+    if !loaders.is_empty() {
+        q.push(("loaders", serde_json::to_string(loaders).unwrap_or_default()));
+    }
+    let q: Vec<(&str, &str)> = q.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let v = get(&format!("/project/{project}/version"), &q)?;
+    Ok(v.as_array().ok_or("bad response")?.iter().filter_map(parse_version).collect())
+}
+
+pub fn version(id: &str) -> Result<Version, String> {
+    parse_version(&get(&format!("/version/{id}"), &[])?).ok_or_else(|| "version has no files".to_string())
+}
+
+/// Newest release, else the newest version of any type.
+pub fn pick(list: &[Version]) -> Option<Version> {
+    list.iter().find(|v| v.vtype == "release").or_else(|| list.first()).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_version() {
+        let v = json!({"id":"v1","project_id":"p1","name":"N","version_number":"1.0","version_type":"beta",
+            "game_versions":["1.21.1"],"loaders":["fabric"],
+            "files":[{"url":"https://cdn.modrinth.com/a.jar","filename":"a.jar","primary":false,"hashes":{"sha1":"x"}},
+                     {"url":"https://cdn.modrinth.com/b.jar","filename":"b.jar","primary":true,"hashes":{}}],
+            "dependencies":[{"project_id":"d","version_id":null,"dependency_type":"required"},
+                            {"project_id":"o","version_id":null,"dependency_type":"optional"}]});
+        let p = parse_version(&v).unwrap();
+        assert_eq!(p.filename, "b.jar");
+        assert_eq!(p.deps.len(), 2);
+        assert!(p.deps[0].required && !p.deps[1].required);
+        let list = vec![p.clone()];
+        assert_eq!(pick(&list).unwrap().id, "v1");
+    }
 }
