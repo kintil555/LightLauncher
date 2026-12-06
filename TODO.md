@@ -11,12 +11,13 @@
 - [x] Launch pipeline: libraries, assets, natives, JVM/game args, spawn java, Stop, live logs (offline account "Player")
 
 - [x] Microsoft login (device code flow, auto refresh, "Playing as"); needs your own Azure client ID approved by Mojang
+- [x] Mod loaders: Fabric, Quilt, Forge, NeoForge install per instance (legacy Forge installers not supported)
+- [x] Microsoft OAuth client ID field in Account window (auto-saved)
 
 ## Next
 - [ ] Put Minecraft Five font (FontStruct #2655924) in `assets/fonts/` (loaded at runtime; embed with `include_bytes!`)
 - [ ] Java runtime detection / auto download (Adoptium)
 - [ ] Multiple accounts / account switcher, token storage in OS keyring
-- [ ] Mod loaders: Fabric, Quilt, Forge, NeoForge install per instance
 - [ ] Discover: install mod/modpack/resource pack/shader from Modrinth (version + loader filter, dependencies)
 - [ ] Modpacks: import .mrpack / CurseForge zip, update/switch version
 - [ ] Skins: preview + upload via Mojang API

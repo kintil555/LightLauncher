@@ -93,11 +93,23 @@ pub fn start_client_download(entry: VersionEntry, dls: Downloads, ctx: egui::Con
     });
 }
 
+/// Blocking variant of `start_client_download`, used before installing a mod loader.
+pub fn download_client(entry: &VersionEntry, dls: &Downloads, ctx: &egui::Context) -> Result<(), String> {
+    let json = store::versions_dir().join(&entry.id).join(format!("{}.json", entry.id));
+    if store::jar_path(&entry.id).exists() && json.exists() {
+        return Ok(());
+    }
+    let id = begin(dls, format!("Minecraft {}", entry.id), false);
+    let res = run(entry, dls, id, ctx);
+    finish(dls, id, res.clone());
+    res
+}
+
 fn run(entry: &VersionEntry, dls: &Downloads, id: u64, ctx: &egui::Context) -> Result<(), String> {
     let dir = store::versions_dir().join(&entry.id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let jar = store::jar_path(&entry.id);
-    if jar.exists() {
+    if jar.exists() && dir.join(format!("{}.json", entry.id)).exists() {
         update(dls, id, |d| {
             d.done = 1;
             d.total = 1;

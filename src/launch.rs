@@ -1,4 +1,5 @@
 use crate::auth;
+use crate::loader;
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::store;
 use eframe::egui;
@@ -65,7 +66,7 @@ fn rules_ok(rules: &Value) -> bool {
     allowed
 }
 
-fn fetch(url: &str, dest: &Path) -> Result<(), String> {
+pub fn fetch(url: &str, dest: &Path) -> Result<(), String> {
     if dest.exists() {
         return Ok(());
     }
@@ -80,7 +81,7 @@ fn fetch(url: &str, dest: &Path) -> Result<(), String> {
     std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
 }
 
-fn par_fetch(jobs: Vec<(String, PathBuf)>, threads: usize, dls: &Downloads, id: u64, ctx: &egui::Context) -> Result<(), String> {
+pub fn par_fetch(jobs: Vec<(String, PathBuf)>, threads: usize, dls: &Downloads, id: u64, ctx: &egui::Context) -> Result<(), String> {
     mojang::update(dls, id, |d| d.total = jobs.len() as u64);
     let queue = Arc::new(Mutex::new(jobs));
     let done = Arc::new(AtomicU64::new(0));
@@ -216,8 +217,16 @@ fn run(
     }
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&vjson_path).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
-    if v.get("inheritsFrom").is_some() {
-        return Err("modded version json (inheritsFrom) not supported yet".into());
+    let java = store::resolve_java(&inst.java);
+    let mut v = v;
+    let mut version_name = entry.id.clone();
+    if inst.loader != "vanilla" {
+        let id = loader::ensure(&inst.loader, entry, &inst.loader_version, &java, dls, ctx, log)?;
+        let path = store::versions_dir().join(&id).join(format!("{id}.json"));
+        let child: Value = serde_json::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        v = loader::merge(&v, &child);
+        version_name = id;
     }
     if let Some(j) = v["javaVersion"]["majorVersion"].as_u64() {
         log(format!("This version needs Java {j}+"));
@@ -232,11 +241,16 @@ fn run(
         if !rules_ok(&lib["rules"]) {
             continue;
         }
-        let art = &lib["downloads"]["artifact"];
-        if let (Some(path), Some(url)) = (art["path"].as_str(), art["url"].as_str()) {
+        if let Some((path, url)) = loader::artifact(lib) {
             let dest = libs_dir.join(path);
-            jobs.push((url.to_string(), dest.clone()));
-            cp.push(dest);
+            if !url.is_empty() {
+                jobs.push((url, dest.clone()));
+            } else if !dest.exists() {
+                return Err(format!("missing installer library {}; reinstall the loader", dest.display()));
+            }
+            if !cp.contains(&dest) {
+                cp.push(dest);
+            }
         }
         if let Some(cls) = lib["natives"][os_name()].as_str() {
             let cls = cls.replace("${arch}", "64");
@@ -260,7 +274,16 @@ fn run(
         extract_natives(nj, &natives_dir)?;
     }
     std::fs::create_dir_all(&natives_dir).map_err(|e| e.to_string())?;
-    cp.push(jar);
+    // Loader profiles expect the client jar to be named after the profile (Forge's ignoreList).
+    if version_name != entry.id {
+        let copy = store::jar_path(&version_name);
+        if !copy.exists() {
+            std::fs::copy(&jar, &copy).map_err(|e| e.to_string())?;
+        }
+        cp.push(copy);
+    } else {
+        cp.push(jar);
+    }
 
     // ---- assets ----
     let assets_root = root.join("assets");
@@ -325,7 +348,7 @@ fn run(
     };
     let mut map: HashMap<&str, String> = HashMap::new();
     map.insert("auth_player_name", pname);
-    map.insert("version_name", entry.id.clone());
+    map.insert("version_name", version_name);
     map.insert("game_directory", game_dir.display().to_string());
     map.insert("assets_root", assets_root.display().to_string());
     map.insert("assets_index_name", ai_id.clone());
@@ -358,13 +381,6 @@ fn run(
         args.extend(old.split_whitespace().map(|s| subst(s, &map)));
     }
 
-    let java = if inst.java == "java" {
-        std::env::var("JAVA_HOME")
-            .map(|h| format!("{h}/bin/java"))
-            .unwrap_or_else(|_| "java".into())
-    } else {
-        inst.java.clone()
-    };
     log(format!("Launching with {java}"));
     let mut cmd = Command::new(&java);
     cmd.args(&args).current_dir(&game_dir).stdout(Stdio::piped()).stderr(Stdio::piped());

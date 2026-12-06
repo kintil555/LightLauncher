@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 fn d_java() -> String {
     "java".into()
 }
+fn d_loader() -> String {
+    "vanilla".into()
+}
 fn d_ram() -> u32 {
     2048
 }
@@ -14,6 +17,10 @@ pub struct Instance {
     pub name: String,
     pub version: String,
     pub kind: String,
+    #[serde(default = "d_loader")]
+    pub loader: String,
+    #[serde(default)]
+    pub loader_version: String,
     #[serde(default = "d_ram")]
     pub max_ram: u32,
     #[serde(default = "d_java")]
@@ -102,9 +109,23 @@ pub fn client_id() -> String {
     std::fs::read_to_string(root().join("client_id.txt")).map(|s| s.trim().to_string()).unwrap_or_default()
 }
 
+pub fn client_id_from_env() -> bool {
+    std::env::var_os("LIGHTLAUNCHER_CLIENT_ID").is_some()
+}
+
 pub fn save_client_id(id: &str) {
     let _ = std::fs::create_dir_all(root());
     let _ = std::fs::write(root().join("client_id.txt"), id.trim());
+}
+
+/// Java executable for an instance: explicit path, else JAVA_HOME, else PATH.
+pub fn resolve_java(java: &str) -> String {
+    if java != "java" {
+        return java.to_string();
+    }
+    std::env::var("JAVA_HOME")
+        .map(|h| format!("{h}/bin/java"))
+        .unwrap_or_else(|_| "java".into())
 }
 
 pub fn open_url(url: &str) {

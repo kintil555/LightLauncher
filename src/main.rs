@@ -3,6 +3,7 @@
 
 mod auth;
 mod launch;
+mod loader;
 mod modrinth;
 mod mojang;
 mod store;
@@ -58,6 +59,11 @@ struct App {
     new_name: String,
     new_kind: usize,
     new_version: String,
+    new_loader: usize,
+    new_loader_version: String,
+    /// (loader, minecraft version) the list below belongs to
+    loader_key: (usize, String),
+    loader_list: Shared<Vec<String>>,
     settings_open: bool,
     logs: launch::Logs,
     running: launch::Running,
@@ -187,6 +193,10 @@ impl App {
             new_name: String::new(),
             new_kind: 0,
             new_version: String::new(),
+            new_loader: 0,
+            new_loader_version: String::new(),
+            loader_key: (0, String::new()),
+            loader_list: Arc::new(Mutex::new(None)),
             settings_open: false,
             logs: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(Mutex::new(HashMap::new())),
@@ -220,6 +230,52 @@ impl App {
             _ => Vec::new(),
         };
         r
+    }
+
+    /// Fetches loader versions in the background when the loader or game version changes.
+    fn refresh_loader_list(&mut self, ctx: &egui::Context) {
+        let key = (self.new_loader, self.new_version.clone());
+        if key == self.loader_key {
+            return;
+        }
+        self.loader_key = key;
+        self.new_loader_version.clear();
+        // A fresh slot, so a slow earlier request cannot overwrite this one.
+        self.loader_list = Arc::new(Mutex::new(None));
+        if self.new_loader == 0 || self.new_version.is_empty() {
+            return;
+        }
+        let (slot, ctx, mc) = (self.loader_list.clone(), ctx.clone(), self.new_version.clone());
+        let name = loader::LOADERS[self.new_loader].0;
+        std::thread::spawn(move || {
+            let r = loader::versions(name, &mc);
+            *slot.lock().unwrap() = Some(r);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Downloads the client jar and installs the loader right after instance creation.
+    fn install_instance(&mut self, ctx: &egui::Context, inst: store::Instance, entry: VersionEntry) {
+        if inst.loader == "vanilla" {
+            self.log(&inst.id, format!("Downloading client jar {}…", inst.version));
+            mojang::start_client_download(entry, self.downloads.clone(), ctx.clone());
+            return;
+        }
+        // Marked as busy so Play cannot start a second install.
+        self.running.lock().unwrap().insert(inst.id.clone(), None);
+        let (dls, ctx, logs, running) = (self.downloads.clone(), ctx.clone(), self.logs.clone(), self.running.clone());
+        std::thread::spawn(move || {
+            let log = |m: String| {
+                logs.lock().unwrap().entry(inst.id.clone()).or_default().push(m);
+                ctx.request_repaint();
+            };
+            let java = store::resolve_java(&inst.java);
+            if let Err(e) = loader::ensure(&inst.loader, &entry, &inst.loader_version, &java, &dls, &ctx, &log) {
+                log(format!("ERROR: {e}"));
+            }
+            running.lock().unwrap().remove(&inst.id);
+            ctx.request_repaint();
+        });
     }
 
     fn dl_summary(&self) -> (usize, f32) {
@@ -390,7 +446,11 @@ impl App {
                     p.text(
                         rect.min + vec2(92.0, 62.0),
                         Align2::LEFT_CENTER,
-                        format!("{} {}", kind_label(&inst.kind), ellipsize(&inst.version, 12)),
+                        if inst.loader == "vanilla" {
+                            format!("{} {}", kind_label(&inst.kind), ellipsize(&inst.version, 12))
+                        } else {
+                            format!("{} {}", loader::label(&inst.loader), ellipsize(&inst.version, 12))
+                        },
                         FontId::proportional(13.0),
                         MUTED,
                     );
@@ -425,6 +485,17 @@ impl App {
                     RichText::new(format!("{} {}  •  {}  •  {} MB", kind_label(&inst.kind), inst.version, jar, inst.max_ram))
                         .color(MUTED),
                 );
+                if inst.loader != "vanilla" {
+                    let state = if loader::installed(&inst.loader, &inst.version, &inst.loader_version).is_some() {
+                        "installed"
+                    } else {
+                        "not installed"
+                    };
+                    ui.label(
+                        RichText::new(format!("{} {}  •  {state}", loader::label(&inst.loader), inst.loader_version))
+                            .color(MUTED),
+                    );
+                }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add(Button::new("⚙").min_size(vec2(40.0, 38.0))).on_hover_text("Instance settings").clicked() {
@@ -646,8 +717,48 @@ impl App {
                             ui.selectable_value(&mut self.new_version, v.id.clone(), v.id.as_str());
                         }
                     });
+                egui::ComboBox::from_label("Loader")
+                    .selected_text(loader::LOADERS[self.new_loader].1)
+                    .show_ui(ui, |ui| {
+                        for (i, l) in loader::LOADERS.iter().enumerate() {
+                            ui.selectable_value(&mut self.new_loader, i, l.1);
+                        }
+                    });
+                self.refresh_loader_list(ui.ctx());
+                let mut ready = !self.new_version.is_empty();
+                if self.new_loader > 0 {
+                    let mut retry = false;
+                    match &*self.loader_list.lock().unwrap() {
+                        None => {
+                            ui.label(RichText::new("Loading loader versions…").color(MUTED));
+                        }
+                        Some(Err(e)) => {
+                            ui.label(RichText::new(e.as_str()).color(DANGER));
+                            retry = ui.button("Retry").clicked();
+                        }
+                        Some(Ok(list)) if list.is_empty() => {
+                            ui.label(RichText::new("Not available for this Minecraft version.").color(DANGER));
+                        }
+                        Some(Ok(list)) => {
+                            if !list.contains(&self.new_loader_version) {
+                                self.new_loader_version = loader::preferred(list);
+                            }
+                            egui::ComboBox::from_label("Loader version")
+                                .selected_text(self.new_loader_version.as_str())
+                                .show_ui(ui, |ui| {
+                                    for v in list {
+                                        ui.selectable_value(&mut self.new_loader_version, v.clone(), v.as_str());
+                                    }
+                                });
+                        }
+                    }
+                    if retry {
+                        self.loader_key = (0, String::new());
+                    }
+                    ready &= !self.new_loader_version.is_empty();
+                }
                 ui.add_space(6.0);
-                if accent_button(ui, "Create & download jar").clicked() && !self.new_version.is_empty() {
+                if ui.add_enabled_ui(ready, |ui| accent_button(ui, "Create & download")).inner.clicked() {
                     create = true;
                 }
             });
@@ -658,6 +769,8 @@ impl App {
                 name,
                 version: self.new_version.clone(),
                 kind: KINDS[self.new_kind].0.to_string(),
+                loader: loader::LOADERS[self.new_loader].0.to_string(),
+                loader_version: if self.new_loader == 0 { String::new() } else { self.new_loader_version.clone() },
                 max_ram: 2048,
                 java: "java".into(),
             };
@@ -666,8 +779,7 @@ impl App {
             self.instances.push(inst.clone());
             store::save(&self.instances);
             if let Some(entry) = self.find_entry(&inst.version) {
-                mojang::start_client_download(entry, self.downloads.clone(), ctx.clone());
-                self.log(&id, format!("Downloading client jar {}…", inst.version));
+                self.install_instance(ctx, inst.clone(), entry);
                 self.show_dl = true;
             }
             self.new_name.clear();
@@ -728,6 +840,7 @@ impl App {
         }
         let mut open = true;
         let (mut sign_out, mut cancel, mut login) = (false, false, false);
+        let from_env = store::client_id_from_env();
         let acct = self.account.lock().unwrap().clone();
         let st = self.auth.lock().unwrap().clone();
         egui::Window::new("Account")
@@ -737,6 +850,28 @@ impl App {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_width(380.0);
+                ui.label("Microsoft OAuth Client ID");
+                ui.horizontal(|ui| {
+                    let field = egui::TextEdit::singleline(&mut self.client_input)
+                        .id(egui::Id::new("client_id"))
+                        .hint_text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
+                        .desired_width(300.0);
+                    let mut changed = ui.add_enabled(!from_env, field).changed();
+                    if ui.add_enabled(!from_env, Button::new("Paste")).clicked() {
+                        // Replace the whole value: select all, then paste.
+                        self.client_input.clear();
+                        ui.memory_mut(|m| m.request_focus(egui::Id::new("client_id")));
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                        changed = false;
+                    }
+                    if changed {
+                        store::save_client_id(&self.client_input);
+                    }
+                });
+                let note = if from_env { "Set by LIGHTLAUNCHER_CLIENT_ID." } else { "Saved automatically." };
+                ui.label(RichText::new(note).size(12.0).color(MUTED));
+                ui.hyperlink_to("Needs an app approved by Mojang", "https://aka.ms/mce-reviewappid");
+                ui.separator();
                 if let Some(a) = &acct {
                     ui.label(RichText::new(format!("Playing as {}", a.name)).size(20.0).color(ACCENT));
                     ui.label(RichText::new(a.uuid.as_str()).size(12.0).color(MUTED));
@@ -771,13 +906,6 @@ impl App {
                         if let auth::Auth::Error(e) = &st {
                             ui.label(RichText::new(e.as_str()).color(DANGER));
                         }
-                        ui.label("Azure client ID");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.client_input)
-                                .hint_text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.hyperlink_to("Needs an app approved by Mojang", "https://aka.ms/mce-reviewappid");
                         if accent_button(ui, "Sign in with Microsoft").clicked() && !self.client_input.trim().is_empty() {
                             login = true;
                         }
@@ -791,7 +919,6 @@ impl App {
             *self.auth.lock().unwrap() = auth::Auth::Idle;
         }
         if login {
-            store::save_client_id(&self.client_input);
             auth::start_login(self.client_input.trim().to_string(), self.auth.clone(), self.account.clone(), ctx.clone());
         }
         self.account_open = open;
