@@ -552,7 +552,7 @@ fn path_row(ui: &mut Ui, label: &str, path: &Path) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(label).strong().color(TEXT));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("Open").clicked() {
+            if crate::theme::btn(ui, "Open").clicked() {
                 store::open_folder(path);
             }
         });
@@ -637,7 +637,7 @@ impl SettingsUi {
     fn confirm_btn(&mut self, ui: &mut Ui, key: &str, label: &str, enabled: bool) -> bool {
         let armed = self.confirm.as_deref() == Some(key);
         let text = if armed { "Click again to confirm" } else { label };
-        let r = ui.add_enabled(enabled, Button::new(RichText::new(text).color(DANGER)));
+        let r = crate::theme::button(ui, text, crate::theme::BtnKind::DangerSoft, enabled, vec2(0.0, 30.0), 14.0);
         if r.clicked() {
             if armed {
                 self.confirm = None;
@@ -714,7 +714,7 @@ impl SettingsUi {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Settings").size(20.0).strong().color(TEXT));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add(Button::new(RichText::new("✖").size(15.0).color(TEXT)).min_size(vec2(30.0, 30.0))).clicked() {
+                            if crate::theme::button(ui, "✖", crate::theme::BtnKind::Soft, true, vec2(30.0, 30.0), 15.0).clicked() {
                                 close = true;
                             }
                         });
@@ -879,7 +879,7 @@ impl SettingsUi {
                 }
             });
         });
-        if ui.button("Reset to defaults").clicked() {
+        if crate::theme::btn(ui, "Reset to defaults").clicked() {
             self.settings.accent = None;
             self.settings.glass = false;
             self.settings.dock = 0;
@@ -904,14 +904,14 @@ impl SettingsUi {
                 save(&self.settings);
                 self.test_text = None;
             }
-            if ui.button("Browse…").clicked() {
+            if crate::theme::btn(ui, "Browse…").clicked() {
                 if let Some(p) = rfd::FileDialog::new().set_title("Select java executable").pick_file() {
                     self.settings.java_path = p.display().to_string();
                     save(&self.settings);
                     self.test_text = None;
                 }
             }
-            if ui.add_enabled(!self.testing, Button::new("Test")).clicked() {
+            if crate::theme::btn_en(ui, !self.testing, "Test").clicked() {
                 let path = if self.settings.java_path.trim().is_empty() {
                     store::resolve_java("java")
                 } else {
@@ -925,7 +925,7 @@ impl SettingsUi {
                     ctx2.request_repaint();
                 });
             }
-            if ui.button("Auto").on_hover_text("Clear: use managed runtimes").clicked() {
+            if crate::theme::btn(ui, "Auto").on_hover_text("Clear: use managed runtimes").clicked() {
                 self.settings.java_path.clear();
                 save(&self.settings);
                 self.test_text = None;
@@ -954,7 +954,7 @@ impl SettingsUi {
                     if self.confirm_btn(ui, &format!("rt:{name}"), "Delete", idle && !self.working) {
                         self.delete_paths(ui.ctx(), vec![path.clone()], &format!("{name}"));
                     }
-                    if ui.button("Open").clicked() {
+                    if crate::theme::btn(ui, "Open").clicked() {
                         store::open_folder(&path);
                     }
                 });
@@ -992,7 +992,7 @@ impl SettingsUi {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Total: {}", fmt_size(u.total))).size(16.0).strong().color(TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(!self.scanning, Button::new("Refresh")).clicked() {
+                if crate::theme::btn_en(ui, !self.scanning, "Refresh").clicked() {
                     self.want_scan = true;
                 }
                 if self.scanning {
@@ -1083,14 +1083,14 @@ impl SettingsUi {
         }
 
         ui.horizontal(|ui| {
-            if ui.add_enabled(idle, Button::new("Choose new folder…")).clicked() {
+            if crate::theme::btn_en(ui, idle, "Choose new folder…").clicked() {
                 if let Some(p) = rfd::FileDialog::new().set_title("Select new app data folder").pick_folder() {
                     let t = if is_effectively_empty(&p) { p } else { p.join("LightLauncher") };
                     self.mig_target = Some(t);
                     self.status = None;
                 }
             }
-            if cur != def && ui.add_enabled(idle, Button::new("Reset to default location")).clicked() {
+            if cur != def && crate::theme::btn_en(ui, idle, "Reset to default location").clicked() {
                 self.mig_target = Some(def.clone());
                 self.status = None;
             }
@@ -1107,7 +1107,7 @@ impl SettingsUi {
             }
             Ok(()) => {
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(idle, Button::new(RichText::new("Move data").color(col_on_accent())).fill(col_accent()).min_size(vec2(0.0, 34.0))).clicked() {
+                    if crate::theme::button(ui, "Move data", crate::theme::BtnKind::Primary, idle, vec2(0.0, 34.0), 14.0).clicked() {
                         {
                             let mut m = self.mig.lock().unwrap();
                             *m = Mig { running: true, stage: "Scanning files…".into(), ..Default::default() };
@@ -1122,7 +1122,7 @@ impl SettingsUi {
                             ctx2.request_repaint();
                         });
                     }
-                    if ui.button("Cancel").clicked() {
+                    if crate::theme::btn(ui, "Cancel").clicked() {
                         self.mig_target = None;
                     }
                 });

@@ -381,7 +381,7 @@ pub fn glass_window<R>(
                 }
                 let header = |ui: &mut egui::Ui, close: &mut bool| {
                     ui.label(egui::RichText::new(title).size(18.0).strong().color(col_accent()));
-                    if has_close && ui.small_button("\u{2716}").clicked() {
+                    if has_close && crate::theme::btn_small(ui, "\u{2716}").clicked() {
                         *close = true;
                     }
                 };
@@ -390,7 +390,7 @@ pub fn glass_window<R>(
                         ui.label(egui::RichText::new(title).size(18.0).strong().color(col_accent()));
                         if has_close {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("\u{2716}").clicked() {
+                                if crate::theme::btn_small(ui, "\u{2716}").clicked() {
                                     close = true;
                                 }
                             });
@@ -453,25 +453,31 @@ pub fn paint_backdrop(ui: &mut egui::Ui) {
 
 // ---------- button look ----------
 
-/// Accent-style button body: gradient with a slightly darker top, a soft highlight along the left side and a thin
-/// bright rim. `hover` (0..1) lifts the brightness.
+/// Accent-style button body: diagonal gradient, bright at the top-left corner and fading to a deeper accent at the
+/// bottom-right, with a glossy highlight rim along the top and left edges and a soft shade rim on the bottom and
+/// right. `hover` (0..1) lifts the brightness.
 pub fn paint_button(p: &Painter, rect: Rect, radius: f32, base: Color32, hover: f32) {
+    paint_button_ex(p, rect, radius, base, hover, 0.42, 0.22);
+}
+
+/// Same look as `paint_button` with adjustable strength: `light` = brightness at the top-left corner,
+/// `shade` = darkening at the bottom-right corner (both 0..1).
+pub fn paint_button_ex(p: &Painter, rect: Rect, radius: f32, base: Color32, hover: f32, light0: f32, shade0: f32) {
     use egui::epaint::Vertex;
     const ROWS: usize = 16;
     let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
     let [br, bg, bb, _] = base.to_array();
     let base = [f32::from(br), f32::from(bg), f32::from(bb)];
+    let (w, h) = (rect.width().max(1.0), rect.height().max(1.0));
     let color_at = |x: f32, y: f32| -> Color32 {
-        let ty = ((y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-        let tx = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-        let dark = 0.26 * (1.0 - ty / 0.65).clamp(0.0, 1.0).powi(2);
-        let lift = 0.07 * ty * ty + 0.07 * hover;
-        let left = 0.30 * (1.0 - tx / 0.4).clamp(0.0, 1.0).powi(2) * (1.0 - 0.5 * ty);
+        // Position along the top-left -> bottom-right diagonal, 0..1 (linear, so row interpolation stays exact).
+        let d = (((x - rect.left()) + (y - rect.top())) / (w + h)).clamp(0.0, 1.0);
+        let light = light0 * (1.0 - d) + 0.12 * hover;
+        let shade = shade0 * d;
         let mut out = [0.0f32; 3];
         for k in 0..3 {
-            let v = base[k] * (1.0 - dark);
-            let v = v + (255.0 - v) * (lift + left).min(0.6);
-            out[k] = v.clamp(0.0, 255.0);
+            let v = base[k] * (1.0 - shade);
+            out[k] = (v + (255.0 - v) * light.min(0.6)).clamp(0.0, 255.0);
         }
         Color32::from_rgb(out[0] as u8, out[1] as u8, out[2] as u8)
     };
@@ -495,10 +501,115 @@ pub fn paint_button(p: &Painter, rect: Rect, radius: f32, base: Color32, hover: 
         m.indices.extend_from_slice(&[a, a + 1, a + 3, a, a + 3, a + 2]);
     }
     p.add(egui::Shape::mesh(m));
-    p.rect_stroke(rect, CornerRadius::from(r), Stroke::new(1.0, Color32::from_white_alpha(44)), egui::StrokeKind::Inside);
-    // brighter edge along the left side
+    // thin rim all around
+    p.rect_stroke(rect, CornerRadius::from(r), Stroke::new(1.0, Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
     let (y0, y1) = (rect.top() + r, rect.bottom() - r);
+    let (x0, x1) = (rect.left() + r, rect.right() - r);
+    // highlight along the left and top edges
     if y1 > y0 {
-        p.line_segment([pos2(rect.left() + 0.75, y0), pos2(rect.left() + 0.75, y1)], Stroke::new(1.5, Color32::from_white_alpha(110)));
+        p.line_segment([pos2(rect.left() + 0.75, y0), pos2(rect.left() + 0.75, y1)], Stroke::new(1.5, Color32::from_white_alpha(150)));
     }
+    if x1 > x0 {
+        p.line_segment([pos2(x0, rect.top() + 0.75), pos2(x1, rect.top() + 0.75)], Stroke::new(1.5, Color32::from_white_alpha(150)));
+    }
+    // soft shade along the bottom and right edges
+    if y1 > y0 {
+        p.line_segment([pos2(rect.right() - 0.75, y0), pos2(rect.right() - 0.75, y1)], Stroke::new(1.5, Color32::from_black_alpha(55)));
+    }
+    if x1 > x0 {
+        p.line_segment([pos2(x0, rect.bottom() - 0.75), pos2(x1, rect.bottom() - 0.75)], Stroke::new(1.5, Color32::from_black_alpha(55)));
+    }
+}
+
+/// Soft drop shadow under a button / tile. Only drawn with the frosted glass look (the glass material
+/// paints its own shadow, flat buttons need this one). Call before painting the shape itself.
+pub fn glass_shadow(p: &Painter, rect: Rect, radius: f32, strength: f32) {
+    if !glass() {
+        return;
+    }
+    for i in 1..=5 {
+        let e = i as f32 * 2.0;
+        let a = (30.0 * strength * (6 - i) as f32 / 5.0).clamp(0.0, 255.0) as u8;
+        p.rect_filled(rect.translate(vec2(0.0, 3.0)).expand(e), CornerRadius::from(radius + e), Color32::from_black_alpha(a));
+    }
+}
+
+/// Tile / card background: frosted glass (with its shadow) in glass mode, a vertical gradient otherwise.
+pub fn tile_bg(ui: &egui::Ui, rect: Rect, radius: f32, c0: Color32, c1: Color32) {
+    if glass() {
+        paint_glass(ui, rect, GlassKind::Card, radius);
+        ui.painter().rect_filled(rect, CornerRadius::from(radius), c0.gamma_multiply(0.18));
+    } else {
+        crate::skinview::gradient_rrect(ui.painter(), rect, radius, c0, c1);
+    }
+}
+
+// ---------- shared button widget ----------
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BtnKind {
+    /// Accent gradient.
+    Primary,
+    /// Neutral (frosted glass in glass mode).
+    Soft,
+    /// Solid red gradient.
+    Danger,
+    /// Neutral with red text.
+    DangerSoft,
+}
+
+/// The launcher's one button: diagonal gradient, glossy edge highlight, shadow on glass.
+/// `min` = minimum size (height is exact), `font` = text size.
+pub fn button(ui: &mut egui::Ui, text: &str, kind: BtnKind, enabled: bool, min: egui::Vec2, font: f32) -> egui::Response {
+    let fg = match kind {
+        BtnKind::Primary => col_on_accent(),
+        BtnKind::Danger => Color32::WHITE,
+        BtnKind::DangerSoft => DANGER,
+        BtnKind::Soft => TEXT,
+    };
+    let fg = if enabled { fg } else { fg.gamma_multiply(0.45) };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(font), fg);
+    let size = vec2((galley.size().x + 28.0).max(min.x), min.y);
+    let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let t = ui.ctx().animate_bool_with_time(resp.id, enabled && resp.hovered(), 0.12);
+    let radius = (size.y * 0.4).min(12.0);
+    match kind {
+        BtnKind::Primary | BtnKind::Danger => {
+            let base = if kind == BtnKind::Primary { col_accent() } else { DANGER };
+            let base = if enabled { base } else { lerp(col_card_hover(), base, 0.3) };
+            glass_shadow(ui.painter(), rect, radius, 1.0);
+            paint_button(ui.painter(), rect, radius, base, t);
+        }
+        BtnKind::Soft | BtnKind::DangerSoft => {
+            if glass() {
+                paint_glass(ui, rect, GlassKind::Card, radius);
+                if t > 0.0 {
+                    ui.painter().rect_filled(rect, CornerRadius::from(radius), Color32::from_white_alpha((26.0 * t) as u8));
+                }
+            } else {
+                paint_button_ex(ui.painter(), rect, radius, col_card_hover(), t, 0.16, 0.18);
+            }
+        }
+    }
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        resp
+    }
+}
+
+/// Neutral button.
+pub fn btn(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    button(ui, text, BtnKind::Soft, true, vec2(0.0, 30.0), 14.0)
+}
+
+/// Neutral button that can be disabled.
+pub fn btn_en(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    button(ui, text, BtnKind::Soft, enabled, vec2(0.0, 30.0), 14.0)
+}
+
+/// Compact neutral button.
+pub fn btn_small(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    button(ui, text, BtnKind::Soft, true, vec2(0.0, 24.0), 12.5)
 }

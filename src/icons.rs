@@ -117,3 +117,22 @@ impl Icons {
         self.get(ctx, url, move || download(&u))
     }
 }
+
+/// Loader / vanilla logo as a texture (embedded PNGs, created once per context).
+pub fn loader_icon(ctx: &egui::Context, loader: &str) -> TextureHandle {
+    let (key, bytes): (&str, &[u8]) = match loader.to_lowercase().as_str() {
+        "fabric" => ("fabric", include_bytes!("../assets/loaders/fabric.png")),
+        "forge" => ("forge", include_bytes!("../assets/loaders/forge.png")),
+        "neoforge" => ("neoforge", include_bytes!("../assets/loaders/neoforge.png")),
+        "quilt" => ("quilt", include_bytes!("../assets/loaders/quilt.png")),
+        _ => ("vanilla", include_bytes!("../assets/loaders/vanilla.png")),
+    };
+    let id = egui::Id::new(("loader_icon", key));
+    if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
+        return t;
+    }
+    let img = decode(bytes, 64).unwrap_or_else(|_| ColorImage::filled([4, 4], egui::Color32::GRAY));
+    let tex = ctx.load_texture(format!("loader_{key}"), img, TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
+}

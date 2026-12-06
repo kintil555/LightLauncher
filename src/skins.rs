@@ -423,7 +423,7 @@ impl SkinsUi {
             Some(tex) => skinview::draw_head(&ui.painter_at(r.expand(24.0)), r, self.hy, self.hp, &tex, t),
             None => {
                 let b = r.shrink(size * 0.14);
-                gradient_rrect(ui.painter(), b, 22.0, mix(col_card_hover(), Color32::BLACK, 0.5 * t), mix(col_card(), Color32::BLACK, 0.5 * t));
+                crate::theme::tile_bg(ui, b, 22.0, mix(col_card_hover(), Color32::BLACK, 0.5 * t), mix(col_card(), Color32::BLACK, 0.5 * t));
                 ui.painter().text(b.center(), Align2::CENTER_CENTER, "?", FontId::proportional(size * 0.27), mix(MUTED, Color32::BLACK, 0.5 * t));
             }
         }
@@ -488,19 +488,19 @@ impl SkinsUi {
             }
             ui.horizontal_wrapped(|ui| {
                 if let Some(e) = &sel {
-                    if ui.button("✏ Edit").clicked() {
+                    if crate::theme::btn(ui, "✏ Edit").clicked() {
                         self.open_edit(ctx, &e.id);
                     }
-                    if ui.button("Change cape").clicked() {
+                    if crate::theme::btn(ui, "Change cape").clicked() {
                         self.open_edit(ctx, &e.id);
                     }
                 }
                 let can_apply = signed && !self.busy && sel.is_some();
                 let label = if self.busy { "Applying…" } else { "Apply to account" };
-                if ui.add_enabled(can_apply, Button::new(RichText::new(label).color(col_on_accent())).fill(col_accent())).clicked() {
+                if crate::theme::button(ui, label, crate::theme::BtnKind::Primary, can_apply, vec2(0.0, 30.0), 14.0).clicked() {
                     self.apply(ctx, account);
                 }
-                if self.acct_skin.is_some() && ui.button("Import current skin").clicked() {
+                if self.acct_skin.is_some() && crate::theme::btn(ui, "Import current skin").clicked() {
                     let name = if self.acct_name.is_empty() { "Current skin".to_string() } else { self.acct_name.clone() };
                     self.import_current(&name);
                 }
@@ -528,7 +528,7 @@ impl SkinsUi {
                     ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
                     let (rect, resp) = ui.allocate_exact_size(vec2(cw, ch), Sense::click());
                     let hov = resp.hovered();
-                    gradient_rrect(ui.painter(), rect, 14.0, mix(col_card(), col_accent_dim(), if hov { 0.3 } else { 0.14 }), mix(col_card(), Color32::BLACK, 0.3));
+                    crate::theme::tile_bg(ui, rect, 14.0, mix(col_card(), col_accent_dim(), if hov { 0.3 } else { 0.14 }), mix(col_card(), Color32::BLACK, 0.3));
                     ui.painter().rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }), egui::StrokeKind::Inside);
                     ui.painter().text(rect.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, "+", FontId::proportional(40.0), col_accent());
                     ui.painter().text(rect.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Add a skin", FontId::proportional(15.0), TEXT);
@@ -540,8 +540,8 @@ impl SkinsUi {
                         let hov = resp.hovered();
                         let sel = self.saved.selected.as_deref() == Some(e.id.as_str());
                         let t = tint(&e.name);
-                        gradient_rrect(
-                            ui.painter(),
+                        crate::theme::tile_bg(
+                            ui,
                             rect,
                             14.0,
                             mix(col_card(), t, if hov || sel { 0.36 } else { 0.22 }),
@@ -629,7 +629,7 @@ impl SkinsUi {
                     ui.label(RichText::new("Name").strong());
                     ui.add(TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY).hint_text("My skin"));
                     ui.label(RichText::new("Texture").strong());
-                    if ui.button("⬆ Replace texture").clicked() {
+                    if crate::theme::btn(ui, "⬆ Replace texture").clicked() {
                         if let Some(p) = rfd::FileDialog::new().add_filter("PNG skin", &["png"]).pick_file() {
                             match std::fs::read(&p) {
                                 Ok(b) => match skinview::load_skin(ctx, "draft", &b) {
@@ -661,7 +661,7 @@ impl SkinsUi {
                         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                         let (r, resp) = ui.allocate_exact_size(vec2(56.0, 80.0), Sense::click());
                         let sel = d.cape.is_none();
-                        gradient_rrect(ui.painter(), r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
+                        crate::theme::tile_bg(ui, r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
                         ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }), egui::StrokeKind::Inside);
                         ui.painter().text(r.center(), Align2::CENTER_CENTER, "No\ncape", FontId::proportional(13.0), MUTED);
                         if resp.clicked() {
@@ -671,7 +671,7 @@ impl SkinsUi {
                             let Some(tx) = self.cape_tex.get(id) else { continue };
                             let (r, resp) = ui.allocate_exact_size(vec2(56.0, 80.0), Sense::click());
                             let sel = d.cape.as_deref() == Some(id.as_str());
-                            gradient_rrect(ui.painter(), r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
+                            crate::theme::tile_bg(ui, r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
                             ui.painter().image(tx.id(), r.shrink(5.0), cape_uv(), Color32::WHITE);
                             ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }), egui::StrokeKind::Inside);
                             if resp.on_hover_text(alias).clicked() {
@@ -687,13 +687,13 @@ impl SkinsUi {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         let label = if d.editing.is_some() { "✔ Save" } else { "✔ Add skin" };
-                        if ui.add_enabled(d.png.is_some(), Button::new(RichText::new(label).color(col_on_accent())).fill(col_accent())).clicked() {
+                        if crate::theme::button(ui, label, crate::theme::BtnKind::Primary, d.png.is_some(), vec2(0.0, 30.0), 14.0).clicked() {
                             save = true;
                         }
-                        if ui.button("✖ Cancel").clicked() {
+                        if crate::theme::btn(ui, "✖ Cancel").clicked() {
                             cancel = true;
                         }
-                        if d.editing.is_some() && ui.button(RichText::new("🗑 Delete").color(DANGER)).clicked() {
+                        if d.editing.is_some() && crate::theme::button(ui, "🗑 Delete", crate::theme::BtnKind::DangerSoft, true, vec2(0.0, 30.0), 14.0).clicked() {
                             delete = true;
                         }
                     });

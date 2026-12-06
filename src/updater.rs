@@ -157,10 +157,10 @@ pub fn window(ctx: &egui::Context, state: &Shared, dismissed: &mut bool) {
                         ui.label(RichText::new(notes).small().color(MUTED));
                     }
                     ui.horizontal(|ui| {
-                        if ui.add(Button::new(RichText::new("Update now").color(col_on_accent())).fill(col_accent())).clicked() {
+                        if crate::theme::button(ui, "Update now", crate::theme::BtnKind::Primary, true, egui::vec2(0.0, 30.0), 14.0).clicked() {
                             install(info.clone(), state.clone(), ctx.clone());
                         }
-                        if ui.button("Later").clicked() {
+                        if crate::theme::btn(ui, "Later").clicked() {
                             *dismissed = true;
                         }
                     });
@@ -173,13 +173,13 @@ pub fn window(ctx: &egui::Context, state: &Shared, dismissed: &mut bool) {
                 }
                 State::Ready => {
                     ui.label("Update installed. Restart to finish.");
-                    if ui.add(Button::new(RichText::new("Restart now").color(col_on_accent())).fill(col_accent())).clicked() {
+                    if crate::theme::button(ui, "Restart now", crate::theme::BtnKind::Primary, true, egui::vec2(0.0, 30.0), 14.0).clicked() {
                         restart();
                     }
                 }
                 State::Error(e) => {
                     ui.label(RichText::new(e).color(DANGER));
-                    if ui.button("Close").clicked() {
+                    if crate::theme::btn(ui, "Close").clicked() {
                         *state.lock().unwrap() = State::Idle;
                     }
                 }

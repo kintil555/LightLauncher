@@ -154,14 +154,50 @@ fn main() -> eframe::Result<()> {
             .with_title("LightLauncher")
             .with_decorations(false)
             .with_inner_size([1180.0, 720.0])
-            .with_min_inner_size([860.0, 520.0]),
+            .with_min_inner_size([860.0, 520.0])
+            .with_icon(load_app_icon()),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     eframe::run_native("LightLauncher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
+/// Window / taskbar icon (pixel-art gem), embedded in the binary.
+fn load_app_icon() -> egui::IconData {
+    const BYTES: &[u8] = include_bytes!("../assets/icon.png");
+    match image::load_from_memory(BYTES) {
+        Ok(img) => {
+            let img = img.to_rgba8();
+            let (width, height) = (img.width(), img.height());
+            egui::IconData { rgba: img.into_raw(), width, height }
+        }
+        Err(_) => egui::IconData::default(),
+    }
+}
+
 // ---------- helpers ----------
+
+/// Display name of a mod loader ("neoforge" -> "NeoForge").
+fn loader_name(l: &str) -> String {
+    match l.to_lowercase().as_str() {
+        "fabric" => "Fabric".into(),
+        "forge" => "Forge".into(),
+        "neoforge" => "NeoForge".into(),
+        "quilt" => "Quilt".into(),
+        _ => "Vanilla".into(),
+    }
+}
+
+/// "Fabric 1.21.1" / "Vanilla 1.21.1".
+fn loader_sub(i: &store::Instance) -> String {
+    format!("{} {}", loader_name(&i.loader), i.version)
+}
+
+/// Draws the loader logo (grass block for vanilla) into `rect`.
+fn draw_loader_icon(p: &Painter, ctx: &egui::Context, loader: &str, rect: Rect) {
+    let tex = icons::loader_icon(ctx, loader);
+    p.image(tex.id(), rect, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+}
 
 fn tile_color(name: &str) -> Color32 {
     let h = name.bytes().fold(7usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
@@ -203,12 +239,7 @@ fn fmt_num(n: u64) -> String {
 }
 
 fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(14.0), col_on_accent());
-    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, 32.0), Sense::click());
-    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
-    theme::paint_button(ui.painter(), rect, 12.0, col_accent(), t);
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, col_on_accent());
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    theme::button(ui, text, theme::BtnKind::Primary, true, vec2(0.0, 32.0), 14.0)
 }
 
 /// Soft fade at the bottom edge so the floating dock stays readable over scrolling content.
@@ -230,6 +261,7 @@ fn circ_btn(ui: &mut Ui, icon: &str, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
     let hov = enabled && resp.hovered();
     let p = ui.painter();
+    theme::glass_shadow(p, rect, 15.0, 0.8);
     p.circle_filled(rect.center(), 15.0, if hov { col_card_hover() } else { col_card() });
     p.circle_stroke(rect.center(), 15.0, Stroke::new(1.0, col_card_hover()));
     p.text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if enabled { TEXT } else { mix(MUTED, col_bg(), 0.55) });
@@ -298,7 +330,10 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
         }
     }
     if active {
+        theme::glass_shadow(p, body, 16.0, 1.0);
         theme::paint_button(p, body, 16.0, col_accent(), t);
+    } else if theme::glass() {
+        theme::paint_glass(ui, body, theme::GlassKind::Card, 16.0);
     } else {
         gradient_rrect(p, body, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
     }
@@ -325,6 +360,7 @@ fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(13.0), fg);
     let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 28.0), Sense::click());
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    theme::glass_shadow(ui.painter(), rect, 14.0, 0.7);
     if selected {
         theme::paint_button(ui.painter(), rect, 14.0, col_accent(), t);
     } else {
@@ -374,14 +410,13 @@ fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth:
             });
             ui.vertical(|ui| {
                 ui.add_space((icon - 32.0) / 2.0);
-                if ui.add_sized(vec2(72.0, 32.0), Button::new(RichText::new("Details").size(13.0))).clicked() {
+                if crate::theme::button(ui, "Details", crate::theme::BtnKind::Soft, true, vec2(72.0, 32.0), 13.0).clicked() {
                     clicked = 2;
                 }
             });
             ui.vertical(|ui| {
                 ui.add_space((icon - 32.0) / 2.0);
-                let b = Button::new(RichText::new(label).color(col_on_accent()).size(14.0)).fill(col_accent());
-                if ui.add_sized(vec2(btn_w, 32.0), b).clicked() {
+                if crate::theme::button(ui, label, crate::theme::BtnKind::Primary, true, vec2(btn_w, 32.0), 14.0).clicked() {
                     clicked = 1;
                 }
             });
@@ -397,7 +432,7 @@ fn pager(ui: &mut Ui, page: &mut usize, total: usize) {
         *page = pages - 1;
     }
     ui.horizontal(|ui| {
-        if ui.add_enabled(*page > 0, Button::new("‹ Prev")).clicked() {
+        if crate::theme::btn_en(ui, *page > 0, "‹ Prev").clicked() {
             *page -= 1;
         }
         let hi = (page.saturating_sub(2) + 5).min(pages);
@@ -407,7 +442,7 @@ fn pager(ui: &mut Ui, page: &mut usize, total: usize) {
                 *page = p;
             }
         }
-        if ui.add_enabled(*page + 1 < pages, Button::new("Next ›")).clicked() {
+        if crate::theme::btn_en(ui, *page + 1 < pages, "Next ›").clicked() {
             *page += 1;
         }
         ui.label(RichText::new(format!("{total} results  •  page {} of {pages}", *page + 1)).color(MUTED));
@@ -447,12 +482,7 @@ fn content_row(
     let title = meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| file.to_string());
     let desc = meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default();
     let mut act = 0u8;
-    Frame::NONE
-        .fill(col_card())
-        .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::symmetric(14, 10))
-        .show(ui, |ui| {
+    theme::card_frame(ui, 12.0, 12, |ui| {
             ui.set_width(ui.available_width());
             let text_w = (ui.available_width() - 44.0 - 30.0 - 64.0 - 14.0 * 3.0 - 4.0).max(120.0);
             ui.horizontal_top(|ui| {
@@ -470,14 +500,13 @@ fn content_row(
                 });
                 ui.vertical(|ui| {
                     ui.add_space(6.0);
-                    let b = Button::new(RichText::new("✖").color(DANGER));
-                    if ui.add_sized(vec2(30.0, 30.0), b).on_hover_text("Remove").clicked() {
+                    if crate::theme::button(ui, "✖", crate::theme::BtnKind::DangerSoft, true, vec2(30.0, 30.0), 14.0).on_hover_text("Remove").clicked() {
                         act = 1;
                     }
                 });
                 ui.vertical(|ui| {
                     ui.add_space(6.0);
-                    if ui.add_sized(vec2(64.0, 30.0), Button::new(RichText::new("Details").size(13.0))).clicked() {
+                    if crate::theme::button(ui, "Details", crate::theme::BtnKind::Soft, true, vec2(64.0, 30.0), 13.0).clicked() {
                         act = 2;
                     }
                 });
@@ -840,7 +869,7 @@ impl App {
         let h = hit.lock().unwrap().clone();
         let local = h.id.starts_with("local:");
         let (mut back, mut install) = (false, false);
-        if ui.button("‹  Back").clicked() {
+        if crate::theme::btn(ui, "‹  Back").clicked() {
             back = true;
         }
         let tex = self.icons.url(ctx, &h.icon);
@@ -866,8 +895,7 @@ impl App {
                 if !local {
                     ui.vertical(|ui| {
                         ui.add_space(18.0);
-                        let b = Button::new(RichText::new("⬇ Install").color(col_on_accent()).size(14.0)).fill(col_accent());
-                        if ui.add_sized(vec2(btn_w, 34.0), b).clicked() {
+                        if crate::theme::button(ui, "⬇ Install", crate::theme::BtnKind::Primary, true, vec2(btn_w, 34.0), 14.0).clicked() {
                             install = true;
                         }
                     });
@@ -1098,33 +1126,26 @@ impl App {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                         }
                         ui.add_space(6.0);
-                        if ui.add(Button::new("⚙").min_size(vec2(44.0, 36.0))).on_hover_text("App settings").clicked() {
+                        if crate::theme::button(ui, "⚙", crate::theme::BtnKind::Soft, true, vec2(44.0, 36.0), 16.0).on_hover_text("App settings").clicked() {
                             settings = true;
                         }
                         let who = match &*self.account.lock().unwrap() {
                             Some(a) => format!("Playing as {}", a.name),
                             None => "Sign in".to_string(),
                         };
-                        if ui.add(Button::new(who).min_size(vec2(0.0, 36.0))).on_hover_text("Microsoft account").clicked() {
+                        if crate::theme::button(ui, &who, crate::theme::BtnKind::Soft, true, vec2(0.0, 36.0), 14.0).on_hover_text("Microsoft account").clicked() {
                             self.account_open = true;
                         }
                         let (active, frac) = self.dl_summary();
-                        let btn = if active > 0 {
-                            Button::new(RichText::new(format!("⬇ {}%", (frac * 100.0) as u32)).color(col_on_accent()))
-                                .fill(col_accent())
-                                .min_size(vec2(44.0, 36.0))
+                        let (dl_text, dl_kind) = if active > 0 {
+                            (format!("⬇ {}%", (frac * 100.0) as u32), crate::theme::BtnKind::Primary)
                         } else {
-                            Button::new("⬇").min_size(vec2(44.0, 36.0))
+                            ("⬇".to_string(), crate::theme::BtnKind::Soft)
                         };
-                        if ui.add(btn).on_hover_text("Downloads").clicked() {
+                        if crate::theme::button(ui, &dl_text, dl_kind, true, vec2(44.0, 36.0), 14.0).on_hover_text("Downloads").clicked() {
                             self.show_dl = !self.show_dl;
                         }
-                        Frame::NONE
-                            .fill(col_card())
-                            .stroke(Stroke::new(1.0, col_card_hover()))
-                            .corner_radius(CornerRadius::same(18))
-                            .inner_margin(Margin::symmetric(14, 8))
-                            .show(ui, |ui| {
+                        theme::card_frame(ui, 18.0, 10, |ui| {
                                 let n = self.running.lock().unwrap().len();
                                 ui.horizontal(|ui| {
                                     let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
@@ -1165,6 +1186,11 @@ impl App {
             .and_then(|id| self.instances.iter().find(|i| &i.id == id))
             .map(|i| ellipsize(&i.name, 20))
             .unwrap_or_else(|| "No instance".to_string());
+        let (sel_loader, sel_sub) = sel_id
+            .as_ref()
+            .and_then(|id| self.instances.iter().find(|i| &i.id == id))
+            .map(|i| (i.loader.clone(), loader_sub(i)))
+            .unwrap_or_else(|| ("vanilla".to_string(), String::new()));
         let is_running = sel_id.as_ref().map(|id| self.running.lock().unwrap().contains_key(id)).unwrap_or(false);
         let active_of = |v: &View| match v {
             View::Discover => matches!(self.view, View::Discover | View::Project),
@@ -1207,17 +1233,24 @@ impl App {
                         x += 108.0 + 8.0;
                     }
                     // selector (menu opens upward)
-                    let sr = Rect::from_min_size(egui::pos2(x, cy - 19.0), vec2(150.0, 38.0));
+                    let sr = Rect::from_min_size(egui::pos2(x, cy - 23.0), vec2(214.0, 46.0));
                     sel_rect = sr;
-                    x += 150.0 + 24.0;
+                    x += 214.0 + 24.0;
                     let resp = ui.allocate_rect(sr, Sense::click());
                     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
                     let p = ui.painter();
-                    p.rect_filled(sr, CornerRadius::same(12), col_card());
+                    if theme::glass() {
+                        theme::paint_glass(ui, sr, theme::GlassKind::Card, 12.0);
+                    } else {
+                        p.rect_filled(sr, CornerRadius::same(12), col_card());
+                    }
                     p.rect_stroke(sr, CornerRadius::same(12), Stroke::new(1.0, mix(col_card_hover(), acc, 0.7 * t)), egui::StrokeKind::Inside);
                     // keep the name clear of the dropdown arrow
                     let name_clip = Rect::from_min_max(sr.min, egui::pos2(sr.right() - 34.0, sr.bottom()));
-                    p.with_clip_rect(name_clip).text(sr.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
+                    let pc = p.with_clip_rect(name_clip);
+                    draw_loader_icon(&pc, ctx, &sel_loader, Rect::from_center_size(sr.left_center() + vec2(24.0, 0.0), vec2(28.0, 28.0)));
+                    pc.text(sr.left_center() + vec2(46.0, -8.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
+                    pc.text(sr.left_center() + vec2(46.0, 10.0), Align2::LEFT_CENTER, &sel_sub, FontId::proportional(11.0), MUTED);
                     let ac = sr.right_center() - vec2(18.0, 0.0);
                     p.add(egui::Shape::convex_polygon(vec![ac + vec2(-5.0, -3.0), ac + vec2(5.0, -3.0), ac + vec2(0.0, 3.5)], TEXT, Stroke::NONE));
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1234,7 +1267,12 @@ impl App {
                         let e = i as f32 * 2.0;
                         p.rect_filled(br.expand(e), CornerRadius::from(12.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
                     }
-                    gradient_rrect(p, br, 12.0, if sel_id.is_some() { col } else { col_card_hover() }, if sel_id.is_some() { mix(col, Color32::BLACK, 0.2) } else { col_card() });
+                    theme::glass_shadow(p, br, 12.0, 1.0);
+                    if sel_id.is_some() {
+                        theme::paint_button(p, br, 12.0, col, bt);
+                    } else {
+                        gradient_rrect(p, br, 12.0, col_card_hover(), col_card());
+                    }
                     let on = if is_running { Color32::WHITE } else { col_on_accent() };
                     p.text(br.center(), Align2::CENTER_CENTER, if is_running { "⏹ Stop" } else { "▶ Play" }, FontId::proportional(17.0), on);
                     if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && sel_id.is_some() {
@@ -1291,10 +1329,16 @@ impl App {
                 let resp = ui.allocate_rect(sr, Sense::click());
                 let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
                 let p = ui.painter();
-                gradient_rrect(p, sr, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
+                if theme::glass() {
+                    theme::paint_glass(ui, sr, theme::GlassKind::Card, 16.0);
+                } else {
+                    gradient_rrect(p, sr, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
+                }
                 p.rect_stroke(sr, CornerRadius::same(16), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)), egui::StrokeKind::Inside);
-                p.text(sr.left_top() + vec2(16.0, 15.0), Align2::LEFT_CENTER, "INSTANCE", FontId::proportional(10.0), MUTED);
-                p.text(sr.left_top() + vec2(16.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
+                draw_loader_icon(p, ctx, &sel_loader, Rect::from_center_size(sr.left_center() + vec2(30.0, 0.0), vec2(30.0, 30.0)));
+                let sub = if sel_sub.is_empty() { "INSTANCE".to_string() } else { sel_sub.clone() };
+                p.text(sr.left_top() + vec2(54.0, 15.0), Align2::LEFT_CENTER, sub, FontId::proportional(10.5), MUTED);
+                p.text(sr.left_top() + vec2(54.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
                 let ac = sr.right_center() - vec2(20.0, 0.0);
                 p.add(egui::Shape::convex_polygon(vec![ac + vec2(-6.0, 3.0), ac + vec2(6.0, 3.0), ac + vec2(0.0, -4.0)], MUTED, Stroke::NONE));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1309,7 +1353,12 @@ impl App {
                     let e = i as f32 * 2.0;
                     p.rect_filled(bb.expand(e), CornerRadius::from(16.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
                 }
-                gradient_rrect(p, bb, 16.0, if sel_id.is_some() { col } else { col_card_hover() }, if sel_id.is_some() { mix(col, Color32::BLACK, 0.2) } else { col_card() });
+                theme::glass_shadow(p, bb, 16.0, 1.0);
+                if sel_id.is_some() {
+                    theme::paint_button(p, bb, 16.0, col, bt);
+                } else {
+                    gradient_rrect(p, bb, 16.0, col_card_hover(), col_card());
+                }
                 p.text(bb.center(), Align2::CENTER_CENTER, if is_running { "⏹" } else { "▶" }, FontId::proportional(24.0), if is_running { Color32::WHITE } else { col_on_accent() });
                 if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if is_running { "Stop" } else { "Start" }).clicked() && sel_id.is_some() {
                     if is_running {
@@ -1331,13 +1380,21 @@ impl App {
                 .pivot(Align2::LEFT_BOTTOM)
                 .show(ctx, |ui| {
                     theme::surface_frame(ui, theme::GlassKind::Modal, 12.0, 8, |ui| {
-                        ui.set_min_width(190.0);
+                        ui.set_min_width(240.0);
                         if self.instances.is_empty() {
                             ui.label(RichText::new("No instances yet").color(MUTED));
                         }
                         ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
                             for inst in &self.instances {
-                                if ui.selectable_label(sel_id.as_deref() == Some(inst.id.as_str()), ellipsize(&inst.name, 24)).clicked() {
+                                let sel = sel_id.as_deref() == Some(inst.id.as_str());
+                                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width().max(230.0), 42.0), Sense::click());
+                                if sel || r.hovered() {
+                                    ui.painter().rect_filled(rect, CornerRadius::same(10), if sel { col_accent().gamma_multiply(0.22) } else { Color32::from_white_alpha(22) });
+                                }
+                                draw_loader_icon(ui.painter(), ctx, &inst.loader, Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), vec2(26.0, 26.0)));
+                                ui.painter().text(rect.left_center() + vec2(44.0, -8.0), Align2::LEFT_CENTER, ellipsize(&inst.name, 24), FontId::proportional(14.0), TEXT);
+                                ui.painter().text(rect.left_center() + vec2(44.0, 10.0), Align2::LEFT_CENTER, loader_sub(inst), FontId::proportional(11.0), MUTED);
+                                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                     pick = Some(inst.id.clone());
                                 }
                             }
@@ -1425,7 +1482,7 @@ impl App {
                     let rr = CornerRadius::same(14);
                     let hov = resp.hovered();
                     let t = tile_color(&inst.name);
-                    gradient_rrect(ui.painter(), rect, 14.0, mix(col_card(), t, if hov { 0.30 } else { 0.17 }), mix(col_card(), Color32::BLACK, 0.25));
+                    theme::tile_bg(ui, rect, 14.0, mix(col_card(), t, if hov { 0.30 } else { 0.17 }), mix(col_card(), Color32::BLACK, 0.25));
                     ui.painter().rect_stroke(rect, rr, Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }), egui::StrokeKind::Inside);
                     let p = ui.painter();
                     draw_tile(p, Rect::from_min_size(rect.min + vec2(20.0, 20.0), vec2(64.0, 64.0)), &inst.name);
@@ -1492,14 +1549,11 @@ impl App {
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(Button::new("⚙").min_size(vec2(40.0, 38.0))).on_hover_text("Instance settings").clicked() {
+                if crate::theme::button(ui, "⚙", crate::theme::BtnKind::Soft, true, vec2(40.0, 38.0), 16.0).on_hover_text("Instance settings").clicked() {
                     settings = true;
                 }
                 if is_running {
-                    let b = Button::new(RichText::new("⏹  Stop").color(Color32::WHITE).size(16.0))
-                        .fill(DANGER)
-                        .min_size(vec2(0.0, 38.0));
-                    if ui.add(b).clicked() {
+                    if crate::theme::button(ui, "⏹  Stop", crate::theme::BtnKind::Danger, true, vec2(0.0, 38.0), 16.0).clicked() {
                         stop = true;
                     }
                 } else if accent_button(ui, "▶  Play").clicked() {
@@ -1545,13 +1599,13 @@ impl App {
                             }
                         }
                     }
-                    if ui.button("Browse content").clicked() {
+                    if crate::theme::btn(ui, "Browse content").clicked() {
                         self.discover_for = Some(id.to_string());
                         self.disc_type = self.content_sub;
                         self.discover_started = false;
                         self.view = View::Discover;
                     }
-                    if !inst.modpack_id.is_empty() && ui.button("⟳ Update modpack").clicked() {
+                    if !inst.modpack_id.is_empty() && crate::theme::btn(ui, "⟳ Update modpack").clicked() {
                         update_pack = true;
                     }
                     ui.label(RichText::new(format!("{} items", items.len())).color(MUTED));
@@ -1588,7 +1642,7 @@ impl App {
                     let jar = store::jar_path(&inst.version);
                     let size = std::fs::metadata(&jar).map(|m| fmt_bytes(m.len())).unwrap_or_else(|_| "missing".into());
                     ui.label(format!("Client jar {}: {}", inst.version, size));
-                    if ui.button("📂 Open instance folder").clicked() {
+                    if crate::theme::btn(ui, "📂 Open instance folder").clicked() {
                         store::open_folder(&dir);
                     }
                 });
@@ -1651,7 +1705,7 @@ impl App {
             ui.horizontal(|ui| {
                 let l = if t.loader == "vanilla" { "Vanilla".to_string() } else { loader::label(&t.loader).to_string() };
                 ui.label(RichText::new(format!("Installing into {}  •  {l} {}", t.name, t.version)).color(col_accent()));
-                if ui.small_button("✖ Any instance").clicked() {
+                if crate::theme::btn_small(ui, "✖ Any instance").clicked() {
                     clear = true;
                 }
             });
@@ -1758,7 +1812,7 @@ impl App {
                 go = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("📥 Import .mrpack / CurseForge .zip").clicked() {
+                if crate::theme::btn(ui, "📥 Import .mrpack / CurseForge .zip").clicked() {
                     import = true;
                 }
             });
@@ -1843,7 +1897,7 @@ impl App {
                     if accent_button(ui, "Install").clicked() {
                         go = true;
                     }
-                    if ui.button("+ New instance").clicked() {
+                    if crate::theme::btn(ui, "+ New instance").clicked() {
                         new = true;
                     }
                 });
@@ -1967,7 +2021,7 @@ impl App {
                         }
                         Some(Err(e)) => {
                             ui.label(RichText::new(e.as_str()).color(DANGER));
-                            retry = ui.button("Retry").clicked();
+                            retry = crate::theme::btn(ui, "Retry").clicked();
                         }
                         Some(Ok(list)) if list.is_empty() => {
                             ui.label(RichText::new("Not available for this Minecraft version.").color(DANGER));
@@ -2053,7 +2107,7 @@ impl App {
                 ui.label("Java path (java = auto-download)");
                 changed |= ui.add(egui::TextEdit::singleline(&mut inst.java).desired_width(f32::INFINITY)).changed();
                 ui.add_space(6.0);
-                if ui.add(Button::new(RichText::new("Delete instance").color(DANGER))).clicked() {
+                if crate::theme::button(ui, "Delete instance", crate::theme::BtnKind::DangerSoft, true, vec2(0.0, 30.0), 14.0).clicked() {
                     delete = true;
                 }
             });
@@ -2084,7 +2138,7 @@ impl App {
                 if let Some(a) = &acct {
                     ui.label(RichText::new(format!("Playing as {}", a.name)).size(20.0).color(col_accent()));
                     ui.label(RichText::new(a.uuid.as_str()).size(12.0).color(MUTED));
-                    if ui.button("Sign out").clicked() {
+                    if crate::theme::btn(ui, "Sign out").clicked() {
                         sign_out = true;
                     }
                     return;
@@ -2094,20 +2148,20 @@ impl App {
                         ui.label(format!("Open {uri} and enter this code:"));
                         ui.label(RichText::new(code.as_str()).size(34.0).color(col_accent()));
                         ui.horizontal(|ui| {
-                            if ui.button("Copy code").clicked() {
+                            if crate::theme::btn(ui, "Copy code").clicked() {
                                 ui.ctx().copy_text(code.clone());
                             }
-                            if ui.button("Open page").clicked() {
+                            if crate::theme::btn(ui, "Open page").clicked() {
                                 store::open_url(uri);
                             }
-                            if ui.button("Cancel").clicked() {
+                            if crate::theme::btn(ui, "Cancel").clicked() {
                                 cancel = true;
                             }
                         });
                     }
                     auth::Auth::Working(m) => {
                         ui.label(RichText::new(m.as_str()).color(MUTED));
-                        if ui.button("Cancel").clicked() {
+                        if crate::theme::btn(ui, "Cancel").clicked() {
                             cancel = true;
                         }
                     }
@@ -2115,7 +2169,7 @@ impl App {
                         if let auth::Auth::Error(e) = &st {
                             ui.label(RichText::new(e.as_str()).color(DANGER));
                         }
-                        if ui.add(Button::new("Sign in with Microsoft")).clicked() {
+                        if crate::theme::btn(ui, "Sign in with Microsoft").clicked() {
                             login = true;
                         }
                     }
@@ -2147,7 +2201,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("Downloads").size(18.0).color(col_accent()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.small_button("Clear finished").clicked() {
+                                if crate::theme::btn_small(ui, "Clear finished").clicked() {
                                     g.retain(|d| d.status == Status::Running);
                                 }
                             });
