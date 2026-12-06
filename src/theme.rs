@@ -453,9 +453,8 @@ pub fn paint_backdrop(ui: &mut egui::Ui) {
 
 // ---------- button look ----------
 
-/// Accent-style button body: diagonal gradient, bright at the top-left corner and fading to a deeper accent at the
-/// bottom-right, with a glossy highlight rim along the top and left edges and a soft shade rim on the bottom and
-/// right. `hover` (0..1) lifts the brightness.
+/// Accent-style button body: diagonal gradient, dark at the top-left corner and bright at the bottom-right, with a
+/// thin inner highlight rim and soft inner glow. `hover` (0..1) lifts the brightness.
 pub fn paint_button(p: &Painter, rect: Rect, radius: f32, base: Color32, hover: f32) {
     paint_button_ex(p, rect, radius, base, hover, 0.42, 0.22);
 }
@@ -471,9 +470,10 @@ pub fn paint_button_ex(p: &Painter, rect: Rect, radius: f32, base: Color32, hove
     let (w, h) = (rect.width().max(1.0), rect.height().max(1.0));
     let color_at = |x: f32, y: f32| -> Color32 {
         // Position along the top-left -> bottom-right diagonal, 0..1 (linear, so row interpolation stays exact).
+        // Dark at the top-left corner, bright at the bottom-right.
         let d = (((x - rect.left()) + (y - rect.top())) / (w + h)).clamp(0.0, 1.0);
-        let light = light0 * (1.0 - d) + 0.12 * hover;
-        let shade = shade0 * d;
+        let light = light0 * d + 0.10 * hover;
+        let shade = shade0 * (1.0 - d);
         let mut out = [0.0f32; 3];
         for k in 0..3 {
             let v = base[k] * (1.0 - shade);
@@ -501,23 +501,17 @@ pub fn paint_button_ex(p: &Painter, rect: Rect, radius: f32, base: Color32, hove
         m.indices.extend_from_slice(&[a, a + 1, a + 3, a, a + 3, a + 2]);
     }
     p.add(egui::Shape::mesh(m));
-    // thin rim all around
-    p.rect_stroke(rect, CornerRadius::from(r), Stroke::new(1.0, Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
-    let (y0, y1) = (rect.top() + r, rect.bottom() - r);
+    // Highlight, as in the usual CSS recipe (`inset 0 1px 0 rgba(255,255,255,.3)` + inner glow): thin and subtle.
+    let inset = |n: f32| (r - n).max(0.0);
+    // 1px dark outer edge so the bright rim reads against any background
+    p.rect_stroke(rect, CornerRadius::from(r), Stroke::new(1.0, Color32::from_black_alpha(70)), egui::StrokeKind::Inside);
+    // 1px bright inner rim all around, plus a fainter second ring as soft inner glow
+    p.rect_stroke(rect.shrink(1.0), CornerRadius::from(inset(1.0)), Stroke::new(1.0, Color32::from_white_alpha(70)), egui::StrokeKind::Inside);
+    p.rect_stroke(rect.shrink(2.0), CornerRadius::from(inset(2.0)), Stroke::new(1.0, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
+    // fine specular line along the top edge
     let (x0, x1) = (rect.left() + r, rect.right() - r);
-    // highlight along the left and top edges
-    if y1 > y0 {
-        p.line_segment([pos2(rect.left() + 0.75, y0), pos2(rect.left() + 0.75, y1)], Stroke::new(1.5, Color32::from_white_alpha(150)));
-    }
     if x1 > x0 {
-        p.line_segment([pos2(x0, rect.top() + 0.75), pos2(x1, rect.top() + 0.75)], Stroke::new(1.5, Color32::from_white_alpha(150)));
-    }
-    // soft shade along the bottom and right edges
-    if y1 > y0 {
-        p.line_segment([pos2(rect.right() - 0.75, y0), pos2(rect.right() - 0.75, y1)], Stroke::new(1.5, Color32::from_black_alpha(55)));
-    }
-    if x1 > x0 {
-        p.line_segment([pos2(x0, rect.bottom() - 0.75), pos2(x1, rect.bottom() - 0.75)], Stroke::new(1.5, Color32::from_black_alpha(55)));
+        p.line_segment([pos2(x0, rect.top() + 1.5), pos2(x1, rect.top() + 1.5)], Stroke::new(1.0, Color32::from_white_alpha(55)));
     }
 }
 
