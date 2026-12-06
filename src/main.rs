@@ -12,6 +12,8 @@ mod loader;
 mod modrinth;
 mod modpack;
 mod mojang;
+mod skins;
+mod skinview;
 mod store;
 mod theme;
 
@@ -108,6 +110,7 @@ struct App {
     pack_started: bool,
     pack_pick: Option<PackPick>,
     pending: modpack::Pending,
+    skins: skins::SkinsUi,
 }
 
 fn main() -> eframe::Result<()> {
@@ -251,6 +254,7 @@ impl App {
             pack_started: false,
             pack_pick: None,
             pending: Arc::new(Mutex::new(Vec::new())),
+            skins: skins::SkinsUi::new(),
         }
     }
 
@@ -1318,7 +1322,7 @@ impl eframe::App for App {
             .show(ctx, |ui| match self.view.clone() {
                 View::Home => self.home(ui),
                 View::Discover => self.discover(ui, ctx),
-                View::Skins => App::placeholder(ui, "Player skin", "Skin manager coming soon. See TODO.md"),
+                View::Skins => self.skins.ui(ui, ctx, &self.account),
                 View::Modpacks => self.modpacks(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
@@ -1327,6 +1331,7 @@ impl eframe::App for App {
         self.pick_window(ctx);
         self.settings_window(ctx);
         self.account_window(ctx);
+        self.skins.dialog(ctx, &self.account);
         self.downloads_popup(ctx);
     }
 }

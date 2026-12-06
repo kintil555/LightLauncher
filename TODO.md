@@ -20,7 +20,7 @@
 - [ ] Multiple accounts / account switcher, token storage in OS keyring
 - [x] Discover: install mod / resource pack / shader from Modrinth, auto-filtered by instance version + loader, required dependencies, SHA1 check; outside an instance it asks for (or creates) the target instance
 - [x] Modpacks: Modrinth search + install, import .mrpack / CurseForge .zip (needs free CurseForge API key), update/switch version
-- [ ] Skins: preview + upload via Mojang API
+- [x] Skins: saved presets (gradient cards), 3D preview, edit texture/arm style/cape, apply via Mojang API
 - [ ] Resource packs, shaders, datapacks tabs
 - [ ] Share/export instance, instance icons, sort/search on Home
 - [ ] Download retries, SHA1 verification, parallel downloads
