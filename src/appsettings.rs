@@ -547,7 +547,7 @@ impl SettingsUi {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Settings").size(20.0).strong().color(TEXT));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add(Button::new(RichText::new("✕").size(15.0).color(TEXT)).min_size(vec2(30.0, 30.0))).clicked() {
+                            if ui.add(Button::new(RichText::new("✖").size(15.0).color(TEXT)).min_size(vec2(30.0, 30.0))).clicked() {
                                 close = true;
                             }
                         });

@@ -130,6 +130,32 @@ pub fn project(id: &str) -> Result<Info, String> {
     })
 }
 
+/// Lowercase hex SHA-1 of a file (for Modrinth hash lookup).
+pub fn sha1_of(path: &std::path::Path) -> Result<String, String> {
+    use sha1::{Digest, Sha1};
+    if path.is_dir() {
+        return Err("folder".into());
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    Ok(format!("{:x}", Sha1::digest(&bytes)))
+}
+
+/// Finds the Modrinth project that owns a file with this SHA-1.
+pub fn hit_by_hash(sha1: &str) -> Result<Hit, String> {
+    let v = get(&format!("/version_file/{sha1}"), &[("algorithm", "sha1")])?;
+    let pid = v["project_id"].as_str().ok_or("no project")?.to_string();
+    let p = get(&format!("/project/{pid}"), &[])?;
+    Ok(Hit {
+        id: pid,
+        title: p["title"].as_str().unwrap_or("?").to_string(),
+        desc: p["description"].as_str().unwrap_or("").to_string(),
+        author: String::new(),
+        downloads: p["downloads"].as_u64().unwrap_or(0),
+        ptype: p["project_type"].as_str().unwrap_or("mod").to_string(),
+        icon: p["icon_url"].as_str().unwrap_or("").to_string(),
+    })
+}
+
 fn parse_version(v: &Value) -> Option<Version> {
     let files = v["files"].as_array()?;
     let f = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| files.first())?;

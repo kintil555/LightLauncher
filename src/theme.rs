@@ -68,13 +68,13 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(10.0, 12.0);
-        s.spacing.interact_size.y = 36.0;
+        s.spacing.interact_size.y = 30.0;
         s.spacing.scroll.bar_width = 8.0;
-        s.spacing.button_padding = egui::vec2(14.0, 8.0);
-        s.text_styles.insert(TextStyle::Heading, FontId::proportional(30.0));
-        s.text_styles.insert(TextStyle::Body, FontId::proportional(15.0));
-        s.text_styles.insert(TextStyle::Button, FontId::proportional(15.0));
-        s.text_styles.insert(TextStyle::Small, FontId::proportional(12.5));
+        s.spacing.button_padding = egui::vec2(11.0, 5.0);
+        s.text_styles.insert(TextStyle::Heading, FontId::proportional(26.0));
+        s.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
+        s.text_styles.insert(TextStyle::Button, FontId::proportional(14.0));
+        s.text_styles.insert(TextStyle::Small, FontId::proportional(12.0));
         s.text_styles.insert(TextStyle::Monospace, FontId::monospace(14.0));
     });
 }

@@ -133,7 +133,7 @@ struct App {
     content_sub: usize,
     disc_page: usize,
     pack_page: usize,
-    proj: Option<(modrinth::Hit, Shared<modrinth::Info>)>,
+    proj: Option<(Arc<Mutex<modrinth::Hit>>, Shared<modrinth::Info>)>,
     proj_back: View,
 }
 
@@ -192,9 +192,9 @@ fn fmt_num(n: u64) -> String {
 
 fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(
-        Button::new(RichText::new(text).color(ON_ACCENT).size(16.0))
+        Button::new(RichText::new(text).color(ON_ACCENT).size(14.0))
             .fill(ACCENT)
-            .min_size(vec2(0.0, 38.0)),
+            .min_size(vec2(0.0, 32.0)),
     )
 }
 
@@ -239,10 +239,10 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
     let (fill, fg) = if selected { (ACCENT, ON_ACCENT) } else { (CARD, TEXT) };
     ui.add(
-        Button::new(RichText::new(text).color(fg).size(14.0))
+        Button::new(RichText::new(text).color(fg).size(13.0))
             .fill(fill)
             .rounding(Rounding::same(20.0))
-            .min_size(vec2(0.0, 32.0)),
+            .min_size(vec2(0.0, 28.0)),
     )
 }
 
@@ -264,8 +264,8 @@ fn icon_box(ui: &mut Ui, tex: Option<&egui::TextureHandle>, name: &str, size: f3
 fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth::Hit, label: &str) -> u8 {
     let mut clicked = 0u8;
     card(ui, |ui| {
-        let (icon, btn_w, gap) = (56.0_f32, 120.0_f32, 14.0_f32);
-        let text_w = (ui.available_width() - icon - btn_w - 84.0 - gap * 3.0 - 4.0).max(140.0);
+        let (icon, btn_w, gap) = (52.0_f32, 104.0_f32, 12.0_f32);
+        let text_w = (ui.available_width() - icon - btn_w - 72.0 - gap * 3.0 - 4.0).max(140.0);
         let tex = icons.url(ctx, &h.icon);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -273,7 +273,7 @@ fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth:
             ui.allocate_ui_with_layout(vec2(text_w, icon), Layout::top_down(Align::LEFT), |ui| {
                 ui.set_width(text_w);
                 let cols = (text_w / 8.0) as usize;
-                let t = ui.add(egui::Label::new(RichText::new(ellipsize(&h.title, cols)).size(17.0).color(ACCENT)).sense(Sense::click()));
+                let t = ui.add(egui::Label::new(RichText::new(ellipsize(&h.title, cols)).size(16.0).color(ACCENT)).sense(Sense::click()));
                 if t.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("View description").clicked() {
                     clicked = 2;
                 }
@@ -285,15 +285,15 @@ fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth:
                 ui.label(RichText::new(ellipsize(&h.desc, cols * 2)).size(13.5));
             });
             ui.vertical(|ui| {
-                ui.add_space((icon - 38.0) / 2.0);
-                if ui.add_sized(vec2(84.0, 38.0), Button::new(RichText::new("Details").size(14.0))).clicked() {
+                ui.add_space((icon - 32.0) / 2.0);
+                if ui.add_sized(vec2(72.0, 32.0), Button::new(RichText::new("Details").size(13.0))).clicked() {
                     clicked = 2;
                 }
             });
             ui.vertical(|ui| {
-                ui.add_space((icon - 38.0) / 2.0);
-                let b = Button::new(RichText::new(label).color(ON_ACCENT).size(15.0)).fill(ACCENT);
-                if ui.add_sized(vec2(btn_w, 38.0), b).clicked() {
+                ui.add_space((icon - 32.0) / 2.0);
+                let b = Button::new(RichText::new(label).color(ON_ACCENT).size(14.0)).fill(ACCENT);
+                if ui.add_sized(vec2(btn_w, 32.0), b).clicked() {
                     clicked = 1;
                 }
             });
@@ -338,7 +338,7 @@ fn content_row(
     dir: &std::path::Path,
     folder: &str,
     file: &str,
-) -> bool {
+) -> u8 {
     let path = dir.join(file);
     let key = path.to_string_lossy().to_string();
     if !metas.contains_key(&key) {
@@ -358,7 +358,7 @@ fn content_row(
     };
     let title = meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| file.to_string());
     let desc = meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default();
-    let mut remove = false;
+    let mut act = 0u8;
     Frame::none()
         .fill(CARD)
         .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
@@ -366,27 +366,36 @@ fn content_row(
         .inner_margin(Margin::symmetric(14.0, 10.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let text_w = (ui.available_width() - 44.0 - 34.0 - 28.0 - 4.0).max(120.0);
+            let text_w = (ui.available_width() - 44.0 - 30.0 - 64.0 - 14.0 * 3.0 - 4.0).max(120.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 icon_box(ui, tex.as_ref(), &title, 44.0);
                 ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::LEFT), |ui| {
                     ui.set_width(text_w);
                     let cols = (text_w / 7.5) as usize;
-                    ui.label(RichText::new(ellipsize(&title, cols)).size(15.5).color(TEXT));
+                    let t = ui.add(egui::Label::new(RichText::new(ellipsize(&title, cols)).size(15.0).color(TEXT)).sense(Sense::click()));
+                    if t.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("View details").clicked() {
+                        act = 2;
+                    }
                     let sub = if desc.is_empty() { file.to_string() } else { desc.clone() };
                     ui.label(RichText::new(ellipsize(&sub, cols * 2)).size(12.5).color(MUTED));
                 });
                 ui.vertical(|ui| {
-                    ui.add_space(5.0);
-                    let b = Button::new(RichText::new("✕").color(DANGER));
-                    if ui.add_sized(vec2(34.0, 34.0), b).on_hover_text("Remove").clicked() {
-                        remove = true;
+                    ui.add_space(6.0);
+                    let b = Button::new(RichText::new("✖").color(DANGER));
+                    if ui.add_sized(vec2(30.0, 30.0), b).on_hover_text("Remove").clicked() {
+                        act = 1;
+                    }
+                });
+                ui.vertical(|ui| {
+                    ui.add_space(6.0);
+                    if ui.add_sized(vec2(64.0, 30.0), Button::new(RichText::new("Details").size(13.0))).clicked() {
+                        act = 2;
                     }
                 });
             });
         });
-    remove
+    act
 }
 
 fn side_card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
@@ -397,19 +406,42 @@ fn side_card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
-    ui.horizontal_wrapped(|ui| {
+    let shown: Vec<&String> = items.iter().take(max).collect();
+    let avail = ui.available_width();
+    let font = FontId::proportional(12.0);
+    let widths: Vec<f32> = shown
+        .iter()
+        .map(|t| ui.fonts(|f| f.layout_no_wrap(t.to_string(), font.clone(), TEXT).size().x) + 20.0)
+        .collect();
+    let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+    let mut x = 0.0;
+    for (i, w) in widths.iter().enumerate() {
+        if x + w > avail && !rows.last().map_or(true, |r| r.is_empty()) {
+            rows.push(Vec::new());
+            x = 0.0;
+        }
+        if let Some(r) = rows.last_mut() {
+            r.push(i);
+        }
+        x += w + 6.0;
+    }
+    ui.scope(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        for t in items.iter().take(max) {
-            Frame::none()
-                .fill(CARD_HOVER)
-                .rounding(Rounding::same(20.0))
-                .inner_margin(Margin::symmetric(9.0, 3.0))
-                .show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(t).size(12.0).color(TEXT)).extend());
-                });
+        for r in rows {
+            ui.horizontal(|ui| {
+                for i in r {
+                    Frame::none()
+                        .fill(CARD_HOVER)
+                        .rounding(Rounding::same(20.0))
+                        .inner_margin(Margin::symmetric(9.0, 3.0))
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(shown[i].as_str()).size(12.0).color(TEXT)).extend());
+                        });
+                }
+            });
         }
         if items.len() > max {
-            ui.label(RichText::new(format!("+{}", items.len() - max)).size(12.0).color(MUTED));
+            ui.label(RichText::new(format!("+{} more", items.len() - max)).size(12.0).color(MUTED));
         }
     });
 }
@@ -664,44 +696,87 @@ impl App {
             *s.lock().unwrap() = Some(r);
             c.request_repaint();
         });
-        self.proj = Some((h, slot));
+        self.proj = Some((Arc::new(Mutex::new(h)), slot));
+        self.proj_back = if self.view == View::Project { self.proj_back.clone() } else { self.view.clone() };
+        self.view = View::Project;
+    }
+
+    /// Description page for a file already in an instance: looked up on Modrinth by SHA-1,
+    /// falling back to what the file itself says.
+    fn open_installed(&mut self, ctx: &egui::Context, path: std::path::PathBuf, meta: jarmeta::Meta) {
+        let local = modrinth::Hit {
+            id: format!("local:{}", path.display()),
+            title: meta.name.clone(),
+            desc: meta.desc.clone(),
+            author: String::new(),
+            downloads: 0,
+            ptype: "mod".into(),
+            icon: String::new(),
+        };
+        let hit = Arc::new(Mutex::new(local));
+        let slot: Shared<modrinth::Info> = Arc::new(Mutex::new(None));
+        let (h2, s2, c, desc) = (hit.clone(), slot.clone(), ctx.clone(), meta.desc.clone());
+        std::thread::spawn(move || {
+            let found = modrinth::sha1_of(&path).and_then(|h| modrinth::hit_by_hash(&h));
+            let res = match found {
+                Ok(h) => {
+                    let id = h.id.clone();
+                    *h2.lock().unwrap() = h;
+                    hub::info(&id)
+                }
+                Err(_) => {
+                    let body = if desc.is_empty() { "No description available (file not found on Modrinth).".to_string() } else { desc };
+                    Ok(modrinth::Info { body, ..Default::default() })
+                }
+            };
+            *s2.lock().unwrap() = Some(res);
+            c.request_repaint();
+        });
+        self.proj = Some((hit, slot));
         self.proj_back = if self.view == View::Project { self.proj_back.clone() } else { self.view.clone() };
         self.view = View::Project;
     }
 
     fn project_page(&mut self, ui: &mut Ui, ctx: &egui::Context) {
-        let Some((h, slot)) = self.proj.clone() else {
+        let Some((hit, slot)) = self.proj.clone() else {
             self.view = View::Discover;
             return;
         };
+        let h = hit.lock().unwrap().clone();
+        let local = h.id.starts_with("local:");
         let (mut back, mut install) = (false, false);
         if ui.button("‹  Back").clicked() {
             back = true;
         }
         let tex = self.icons.url(ctx, &h.icon);
         card(ui, |ui| {
-            let btn_w = 140.0;
-            let text_w = (ui.available_width() - 84.0 - btn_w - 28.0).max(160.0);
+            let btn_w = if local { 0.0 } else { 116.0 };
+            let text_w = (ui.available_width() - 72.0 - btn_w - 28.0).max(160.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
-                icon_box(ui, tex.as_ref(), &h.title, 84.0);
-                ui.allocate_ui_with_layout(vec2(text_w, 84.0), Layout::top_down(Align::LEFT), |ui| {
+                icon_box(ui, tex.as_ref(), &h.title, 72.0);
+                ui.allocate_ui_with_layout(vec2(text_w, 72.0), Layout::top_down(Align::LEFT), |ui| {
                     ui.set_width(text_w);
-                    ui.label(RichText::new(&h.title).size(24.0).color(TEXT));
-                    ui.label(RichText::new(&h.desc).size(14.0).color(MUTED));
-                    ui.label(
-                        RichText::new(format!("by {}  •  {} downloads  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
-                            .size(12.5)
-                            .color(MUTED),
-                    );
-                });
-                ui.vertical(|ui| {
-                    ui.add_space(22.0);
-                    let b = Button::new(RichText::new("⬇ Install").color(ON_ACCENT).size(16.0)).fill(ACCENT);
-                    if ui.add_sized(vec2(btn_w, 40.0), b).clicked() {
-                        install = true;
+                    ui.label(RichText::new(&h.title).size(21.0).color(TEXT));
+                    ui.label(RichText::new(&h.desc).size(13.0).color(MUTED));
+                    if !local {
+                        let by = if h.author.is_empty() { String::new() } else { format!("by {}  •  ", h.author) };
+                        ui.label(
+                            RichText::new(format!("{by}{} downloads  •  {}", fmt_num(h.downloads), hub::source(&h.id)))
+                                .size(12.0)
+                                .color(MUTED),
+                        );
                     }
                 });
+                if !local {
+                    ui.vertical(|ui| {
+                        ui.add_space(18.0);
+                        let b = Button::new(RichText::new("⬇ Install").color(ON_ACCENT).size(14.0)).fill(ACCENT);
+                        if ui.add_sized(vec2(btn_w, 34.0), b).clicked() {
+                            install = true;
+                        }
+                    });
+                }
             });
         });
         let state = slot.lock().unwrap().clone();
@@ -713,7 +788,7 @@ impl App {
                 ui.label(RichText::new(format!("Error: {e}")).color(DANGER));
             }
             Some(Ok(info)) => {
-                let side_w = 270.0;
+                let side_w = 250.0;
                 let main_w = (ui.available_width() - side_w - 16.0 - 72.0 - 28.0).max(280.0);
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.horizontal_top(|ui| {
@@ -848,10 +923,10 @@ impl App {
             .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(10.0, 12.0)))
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    if nav(ui, "⌂", self.view == View::Home, "Home").clicked() {
+                    if nav(ui, "🏠", self.view == View::Home, "Home").clicked() {
                         goto = Some(View::Home);
                     }
-                    if nav(ui, "🧭", self.view == View::Discover, "Discover").clicked() {
+                    if nav(ui, "🔍", self.view == View::Discover, "Discover").clicked() {
                         goto = Some(View::Discover);
                     }
                     if nav(ui, "👕", self.view == View::Skins, "Player skin").clicked() {
@@ -880,7 +955,7 @@ impl App {
                             }
                         }
                     });
-                    if nav(ui, "＋", false, "New instance").clicked() {
+                    if nav(ui, "+", false, "New instance").clicked() {
                         new = true;
                     }
                     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
@@ -975,7 +1050,7 @@ impl App {
         let (mut play, mut settings, mut stop, mut update_pack) = (false, false, false, false);
         let is_running = self.running.lock().unwrap().contains_key(id);
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(60.0, 60.0), Sense::hover());
             draw_tile(ui.painter(), rect, &inst.name);
             ui.vertical(|ui| {
                 ui.heading(inst.name.as_str());
@@ -1030,6 +1105,7 @@ impl App {
                     items.retain(|n| cdir.join(n).is_file());
                 }
                 let mut remove: Option<String> = None;
+                let mut details: Option<String> = None;
                 ui.horizontal(|ui| {
                     for (i, (_, l)) in CONTENT_KINDS.iter().enumerate() {
                         if chip(ui, self.content_sub == i, l).clicked() {
@@ -1038,7 +1114,7 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if accent_button(ui, "＋ Add file").clicked() {
+                    if accent_button(ui, "+ Add file").clicked() {
                         let exts: &[&str] = if folder == "mods" { &["jar"] } else { &["zip"] };
                         if let Some(files) = rfd::FileDialog::new().add_filter("Content", exts).pick_files() {
                             let _ = std::fs::create_dir_all(&cdir);
@@ -1049,7 +1125,7 @@ impl App {
                             }
                         }
                     }
-                    if ui.button("🧭 Browse content").clicked() {
+                    if ui.button("Browse content").clicked() {
                         self.discover_for = Some(id.to_string());
                         self.disc_type = self.content_sub;
                         self.discover_started = false;
@@ -1068,8 +1144,10 @@ impl App {
                 let mut budget = 6usize;
                 ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
                     for m in &items {
-                        if content_row(ui, ctx, &self.icons, &mut self.metas, &mut budget, &cdir, folder, m) {
-                            remove = Some(m.clone());
+                        match content_row(ui, ctx, &self.icons, &mut self.metas, &mut budget, &cdir, folder, m) {
+                            1 => remove = Some(m.clone()),
+                            2 => details = Some(m.clone()),
+                            _ => {}
                         }
                     }
                 });
@@ -1077,6 +1155,11 @@ impl App {
                     let p = cdir.join(&m);
                     let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
                     self.metas.remove(&p.to_string_lossy().to_string());
+                }
+                if let Some(m) = details {
+                    let p = cdir.join(&m);
+                    let meta = self.metas.get(&p.to_string_lossy().to_string()).cloned().unwrap_or_default();
+                    self.open_installed(ctx, p, meta);
                 }
             }
             Tab::Files => {
@@ -1146,7 +1229,7 @@ impl App {
             ui.horizontal(|ui| {
                 let l = if t.loader == "vanilla" { "Vanilla".to_string() } else { loader::label(&t.loader).to_string() };
                 ui.label(RichText::new(format!("Installing into {}  •  {l} {}", t.name, t.version)).color(ACCENT));
-                if ui.small_button("✕ Any instance").clicked() {
+                if ui.small_button("✖ Any instance").clicked() {
                     clear = true;
                 }
             });
