@@ -78,11 +78,15 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.hovered.bg_fill = CARD_HOVER;
     v.widgets.hovered.weak_bg_fill = CARD_HOVER;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT_DIM);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, CARD_HOVER);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, CARD_HOVER);
     v.widgets.active.bg_fill = ACCENT;
     v.widgets.active.weak_bg_fill = ACCENT;
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        s.spacing.interact_size.y = 34.0;
+        s.spacing.scroll.bar_width = 8.0;
         s.spacing.button_padding = egui::vec2(14.0, 8.0);
         s.text_styles.insert(TextStyle::Heading, FontId::proportional(28.0));
         s.text_styles.insert(TextStyle::Body, FontId::proportional(16.0));

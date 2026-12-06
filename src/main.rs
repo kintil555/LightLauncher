@@ -25,6 +25,7 @@ use eframe::egui::{
 use mojang::{Downloads, Status, VersionEntry};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use skinview::{gradient_rrect, grid_cols, mix};
 use theme::*;
 
 type Shared<T> = Arc<Mutex<Option<Result<T, String>>>>;
@@ -136,7 +137,8 @@ fn tile_color(name: &str) -> Color32 {
 }
 
 fn draw_tile(p: &Painter, rect: Rect, name: &str) {
-    p.rect_filled(rect, Rounding::same(rect.width() * 0.2), tile_color(name));
+    let t = tile_color(name);
+    gradient_rrect(p, rect, rect.width() * 0.2, t, mix(t, Color32::BLACK, 0.28));
     let ch = name.chars().next().unwrap_or('?').to_uppercase().to_string();
     p.text(rect.center(), Align2::CENTER_CENTER, ch, FontId::proportional(rect.width() * 0.5), ON_ACCENT);
 }
@@ -178,14 +180,18 @@ fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
 
 fn nav(ui: &mut Ui, icon: &str, active: bool, tip: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
-    let bg = if active {
-        ACCENT
+    let (c0, c1) = if active {
+        (ACCENT, ACCENT_DIM)
     } else if resp.hovered() {
-        CARD_HOVER
+        (CARD_HOVER, CARD)
     } else {
-        CARD
+        (mix(CARD, CARD_HOVER, 0.5), mix(CARD, BG, 0.4))
     };
-    ui.painter().rect_filled(rect, Rounding::same(12.0), bg);
+    gradient_rrect(ui.painter(), rect, 13.0, c0, c1);
+    if active {
+        let bar = Rect::from_center_size(egui::pos2(rect.left() - 7.0, rect.center().y), vec2(3.0, 26.0));
+        ui.painter().rect_filled(bar, Rounding::same(2.0), ACCENT);
+    }
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -199,8 +205,9 @@ fn nav(ui: &mut Ui, icon: &str, active: bool, tip: &str) -> egui::Response {
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::none()
         .fill(CARD)
+        .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
         .rounding(Rounding::same(14.0))
-        .inner_margin(Margin::same(16.0))
+        .inner_margin(Margin::same(18.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -418,33 +425,38 @@ impl App {
 
     fn top_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("top")
-            .exact_height(54.0)
+            .exact_height(60.0)
             .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(18.0, 8.0)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(RichText::new("LightLauncher").size(22.0).color(ACCENT));
+                    let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                    gradient_rrect(ui.painter(), r, 9.0, ACCENT, ACCENT_DIM);
+                    ui.painter().text(r.center(), Align2::CENTER_CENTER, "L", FontId::proportional(20.0), ON_ACCENT);
+                    ui.label(RichText::new("LightLauncher").size(20.0).strong().color(TEXT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let who = match &*self.account.lock().unwrap() {
                             Some(a) => format!("Playing as {}", a.name),
                             None => "Sign in".to_string(),
                         };
-                        if ui.add(Button::new(who)).on_hover_text("Microsoft account").clicked() {
+                        if ui.add(Button::new(who).min_size(vec2(0.0, 36.0))).on_hover_text("Microsoft account").clicked() {
                             self.account_open = true;
                         }
                         let (active, frac) = self.dl_summary();
                         let btn = if active > 0 {
                             Button::new(RichText::new(format!("⬇ {}%", (frac * 100.0) as u32)).color(ON_ACCENT))
                                 .fill(ACCENT)
+                                .min_size(vec2(44.0, 36.0))
                         } else {
-                            Button::new("⬇")
+                            Button::new("⬇").min_size(vec2(44.0, 36.0))
                         };
                         if ui.add(btn).on_hover_text("Downloads").clicked() {
                             self.show_dl = !self.show_dl;
                         }
                         Frame::none()
                             .fill(CARD)
-                            .rounding(Rounding::same(20.0))
-                            .inner_margin(Margin::symmetric(14.0, 6.0))
+                            .stroke(Stroke::new(1.0, CARD_HOVER))
+                            .rounding(Rounding::same(18.0))
+                            .inner_margin(Margin::symmetric(14.0, 8.0))
                             .show(ui, |ui| {
                                 let n = self.running.lock().unwrap().len();
                                 ui.horizontal(|ui| {
@@ -535,25 +547,27 @@ impl App {
             });
         }
         ScrollArea::vertical().show(ui, |ui| {
+            let (_cols, cw) = grid_cols(ui.available_width() - 6.0, 270.0, 14.0);
             ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
                 for inst in &self.instances {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(250.0, 100.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(cw, 104.0), Sense::click());
                     let rr = Rounding::same(14.0);
+                    let hov = resp.hovered();
+                    let t = tile_color(&inst.name);
+                    gradient_rrect(ui.painter(), rect, 14.0, mix(CARD, t, if hov { 0.30 } else { 0.17 }), mix(CARD, Color32::BLACK, 0.25));
+                    ui.painter().rect_stroke(rect, rr, Stroke::new(1.0, if hov { ACCENT_DIM } else { CARD_HOVER }));
                     let p = ui.painter();
-                    p.rect_filled(rect, rr, if resp.hovered() { CARD_HOVER } else { CARD });
-                    if resp.hovered() {
-                        p.rect_stroke(rect, rr, Stroke::new(1.0, ACCENT_DIM));
-                    }
-                    draw_tile(p, Rect::from_min_size(rect.min + vec2(14.0, 18.0), vec2(64.0, 64.0)), &inst.name);
+                    draw_tile(p, Rect::from_min_size(rect.min + vec2(20.0, 20.0), vec2(64.0, 64.0)), &inst.name);
                     p.text(
-                        rect.min + vec2(92.0, 36.0),
+                        rect.min + vec2(100.0, 41.0),
                         Align2::LEFT_CENTER,
                         ellipsize(&inst.name, 13),
                         FontId::proportional(18.0),
                         TEXT,
                     );
                     p.text(
-                        rect.min + vec2(92.0, 62.0),
+                        rect.min + vec2(100.0, 65.0),
                         Align2::LEFT_CENTER,
                         if inst.loader == "vanilla" {
                             format!("{} {}", kind_label(&inst.kind), ellipsize(&inst.version, 12))
@@ -1326,7 +1340,7 @@ impl eframe::App for App {
         self.top_bar(ctx);
         self.side_bar(ctx);
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(BG).inner_margin(Margin::same(24.0)))
+            .frame(Frame::none().fill(BG).inner_margin(Margin::symmetric(32.0, 26.0)))
             .show(ctx, |ui| match self.view.clone() {
                 View::Home => self.home(ui),
                 View::Discover => self.discover(ui, ctx),

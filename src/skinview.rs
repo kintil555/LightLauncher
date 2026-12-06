@@ -244,3 +244,10 @@ pub fn gradient_rrect(p: &Painter, rect: Rect, radius: f32, c0: Color32, c1: Col
     }
     p.add(Shape::mesh(m));
 }
+
+/// Equal-width columns filling `avail`: returns (columns, card width).
+pub fn grid_cols(avail: f32, min_w: f32, gap: f32) -> (usize, f32) {
+    let avail = (avail - 1.0).max(min_w);
+    let cols = (((avail + gap) / (min_w + gap)).floor() as usize).max(1);
+    (cols, (avail - gap * (cols as f32 - 1.0)) / cols as f32)
+}

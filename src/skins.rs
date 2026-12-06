@@ -1,6 +1,6 @@
 //! Skins tab: saved skin presets (gradient cards), 3D preview, edit dialog (texture / arm style / cape),
 //! apply to the Microsoft account via the Minecraft services API.
-use crate::skinview::{self, gradient_rrect, mix, SkinTex};
+use crate::skinview::{self, gradient_rrect, grid_cols, mix, SkinTex};
 use crate::{auth, store, theme::*};
 use eframe::egui::{
     self, pos2, vec2, Align2, Button, Color32, Context, FontId, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit,
@@ -412,6 +412,7 @@ impl SkinsUi {
     fn left_panel(&mut self, ui: &mut Ui, ctx: &Context, account: &auth::AccountSlot, signed: bool) {
         ui.vertical(|ui| {
             ui.set_width(280.0);
+            ui.label(RichText::new("Preview").size(18.0).strong());
             let (rect, resp) = ui.allocate_exact_size(vec2(280.0, 380.0), Sense::drag());
             gradient_rrect(ui.painter(), rect, 16.0, Color32::from_rgb(34, 48, 66), Color32::from_rgb(15, 20, 27));
             ui.painter().rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0, CARD_HOVER));
@@ -470,9 +471,11 @@ impl SkinsUi {
             let mut select: Option<String> = None;
             let mut edit: Option<String> = None;
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                let (_cols, cw) = grid_cols(ui.available_width() - 6.0, 150.0, 12.0);
+                let ch = cw * 1.4;
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
-                    let (rect, resp) = ui.allocate_exact_size(vec2(150.0, 210.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(cw, ch), Sense::click());
                     let hov = resp.hovered();
                     gradient_rrect(ui.painter(), rect, 14.0, mix(CARD, ACCENT_DIM, if hov { 0.3 } else { 0.14 }), mix(CARD, Color32::BLACK, 0.3));
                     ui.painter().rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.0, if hov { ACCENT_DIM } else { CARD_HOVER }));
@@ -482,7 +485,7 @@ impl SkinsUi {
                         add = true;
                     }
                     for e in &entries {
-                        let (rect, resp) = ui.allocate_exact_size(vec2(150.0, 210.0), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(vec2(cw, ch), Sense::click());
                         let hov = resp.hovered();
                         let sel = self.saved.selected.as_deref() == Some(e.id.as_str());
                         let t = tint(&e.name);
