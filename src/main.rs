@@ -25,7 +25,7 @@ mod updater;
 
 use eframe::egui::{
     self, vec2, Align, Align2, Button, Color32, FontId, Frame, Layout, Margin, Order, Painter, Rect, RichText,
-    Rounding, ScrollArea, Sense, Stroke, Ui,
+    CornerRadius, ScrollArea, Sense, Stroke, Ui,
 };
 use mojang::{Downloads, Status, VersionEntry};
 use std::collections::HashMap;
@@ -155,6 +155,7 @@ fn main() -> eframe::Result<()> {
             .with_decorations(false)
             .with_inner_size([1180.0, 720.0])
             .with_min_inner_size([860.0, 520.0]),
+        renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
     eframe::run_native("LightLauncher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
@@ -211,7 +212,7 @@ fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
 
 /// Soft fade at the bottom edge so the floating dock stays readable over scrolling content.
 fn bottom_fade(ctx: &egui::Context) {
-    let sc = ctx.screen_rect();
+    let sc = ctx.content_rect();
     let r = Rect::from_min_max(egui::pos2(sc.left(), sc.bottom() - 120.0), sc.max);
     let p = ctx.layer_painter(egui::LayerId::new(Order::Middle, egui::Id::new("dock_fade")));
     let mut m = egui::epaint::Mesh::default();
@@ -243,7 +244,7 @@ fn win_btn(ui: &mut Ui, kind: u8) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 36.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, Rounding::same(8.0), if kind == 2 { DANGER } else { col_card_hover() });
+        p.rect_filled(rect, CornerRadius::same(8), if kind == 2 { DANGER } else { col_card_hover() });
     }
     let c = rect.center();
     let st = Stroke::new(1.5, TEXT);
@@ -252,7 +253,7 @@ fn win_btn(ui: &mut Ui, kind: u8) -> egui::Response {
             p.line_segment([c + vec2(-6.0, 0.0), c + vec2(6.0, 0.0)], st);
         }
         1 => {
-            p.rect_stroke(Rect::from_center_size(c, vec2(11.0, 11.0)), Rounding::same(1.0), st);
+            p.rect_stroke(Rect::from_center_size(c, vec2(11.0, 11.0)), CornerRadius::same(1), st, egui::StrokeKind::Inside);
         }
         _ => {
             p.line_segment([c + vec2(-5.5, -5.5), c + vec2(5.5, 5.5)], st);
@@ -274,11 +275,11 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
         if active {
             for i in 1..=4 {
                 let e = i as f32 * 2.0;
-                p.rect_filled(body.expand(e), Rounding::same(14.0 + e), col_accent().gamma_multiply(0.07 * (5 - i) as f32 / 4.0));
+                p.rect_filled(body.expand(e), CornerRadius::from(14.0 + e), col_accent().gamma_multiply(0.07 * (5 - i) as f32 / 4.0));
             }
-            p.rect_filled(body, Rounding::same(14.0), col_accent());
+            p.rect_filled(body, CornerRadius::same(14), col_accent());
         } else if t > 0.0 {
-            p.rect_filled(body, Rounding::same(14.0), Color32::from_white_alpha((24.0 * t) as u8));
+            p.rect_filled(body, CornerRadius::same(14), Color32::from_white_alpha((24.0 * t) as u8));
         }
         let fg = if active { col_on_accent() } else { TEXT };
         let c = body.center();
@@ -292,13 +293,13 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
     if glow > 0.0 {
         for i in 1..=6 {
             let e = i as f32 * 2.0;
-            p.rect_filled(body.expand(e), Rounding::same(16.0 + e), col_accent().gamma_multiply(0.08 * glow * (7 - i) as f32 / 6.0));
+            p.rect_filled(body.expand(e), CornerRadius::from(16.0 + e), col_accent().gamma_multiply(0.08 * glow * (7 - i) as f32 / 6.0));
         }
     }
     let (c0, c1) = if active { (col_accent(), col_accent_dim()) } else { (mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3)) };
     gradient_rrect(p, body, 16.0, c0, c1);
     if t > 0.0 && !active {
-        p.rect_stroke(body, Rounding::same(16.0), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)));
+        p.rect_stroke(body, CornerRadius::same(16), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)), egui::StrokeKind::Inside);
     }
     let fg = if active { col_on_accent() } else { TEXT };
     let c = body.center();
@@ -308,22 +309,10 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
 }
 
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let glass = theme::glass();
-    let plate = ui.painter().add(egui::Shape::Noop);
-    let out = Frame::none()
-        .fill(if glass { Color32::TRANSPARENT } else { col_card() })
-        .stroke(if glass { Stroke::NONE } else { Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)) })
-        .rounding(Rounding::same(14.0))
-        .inner_margin(Margin::same(18.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        });
-    if glass {
-        let shape = theme::glass_shape(ui.ctx(), out.response.rect, 14.0);
-        ui.painter().set(plate, shape);
-    }
-    out.inner
+    theme::card_frame(ui, 14.0, 18, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    })
 }
 
 /// Pill-shaped tab / filter button.
@@ -332,7 +321,7 @@ fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
     ui.add(
         Button::new(RichText::new(text).color(fg).size(13.0))
             .fill(fill)
-            .rounding(Rounding::same(20.0))
+            .corner_radius(CornerRadius::same(20))
             .min_size(vec2(0.0, 28.0)),
     )
 }
@@ -341,7 +330,7 @@ fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
 fn icon_box(ui: &mut Ui, tex: Option<&egui::TextureHandle>, name: &str, size: f32) {
     match tex {
         Some(t) => {
-            ui.add(egui::Image::new(t).fit_to_exact_size(vec2(size, size)).rounding(Rounding::same(size * 0.2)));
+            ui.add(egui::Image::new(t).fit_to_exact_size(vec2(size, size)).corner_radius(CornerRadius::from(size * 0.2)));
         }
         None => {
             let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
@@ -450,11 +439,11 @@ fn content_row(
     let title = meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| file.to_string());
     let desc = meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default();
     let mut act = 0u8;
-    Frame::none()
+    Frame::NONE
         .fill(col_card())
         .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
-        .rounding(Rounding::same(12.0))
-        .inner_margin(Margin::symmetric(14.0, 10.0))
+        .corner_radius(CornerRadius::same(12))
+        .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let text_w = (ui.available_width() - 44.0 - 30.0 - 64.0 - 14.0 * 3.0 - 4.0).max(120.0);
@@ -502,7 +491,7 @@ fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
     let font = FontId::proportional(12.0);
     let widths: Vec<f32> = shown
         .iter()
-        .map(|t| ui.fonts(|f| f.layout_no_wrap(t.to_string(), font.clone(), TEXT).size().x) + 20.0)
+        .map(|t| ui.fonts_mut(|f| f.layout_no_wrap(t.to_string(), font.clone(), TEXT).size().x) + 20.0)
         .collect();
     let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
     let mut x = 0.0;
@@ -521,10 +510,10 @@ fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
         for r in rows {
             ui.horizontal(|ui| {
                 for i in r {
-                    Frame::none()
+                    Frame::NONE
                         .fill(col_card_hover())
-                        .rounding(Rounding::same(20.0))
-                        .inner_margin(Margin::symmetric(9.0, 3.0))
+                        .corner_radius(CornerRadius::same(20))
+                        .inner_margin(Margin::symmetric(9, 3))
                         .show(ui, |ui| {
                             ui.add(egui::Label::new(RichText::new(shown[i].as_str()).size(12.0).color(TEXT)).extend());
                         });
@@ -542,6 +531,7 @@ fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         appsettings::load_prefs();
+        theme::init_glass(cc);
         theme::apply(&cc.egui_ctx);
         updater::cleanup();
         let update = updater::new_state();
@@ -1038,20 +1028,21 @@ impl App {
 
     // ----- panels -----
 
-    fn top_bar(&mut self, ctx: &egui::Context) {
+    fn top_bar(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         let (mut back, mut fwd, mut settings) = (false, false, false);
         let mut jump: Option<usize> = None;
         let (can_back, can_fwd, n) = (self.trail.len() > 1, !self.fwd.is_empty(), self.trail.len());
         let crumbs: Vec<String> = self.trail.iter().map(|(_, l)| ellipsize(l, 24)).collect();
-        let wide = ctx.screen_rect().width() > 1000.0;
+        let wide = ctx.content_rect().width() > 1000.0;
         let glass_on = theme::glass();
-        egui::TopBottomPanel::top("top")
-            .exact_height(60.0)
-            .frame(Frame::none().fill(if glass_on { Color32::TRANSPARENT } else { col_panel() }).inner_margin(Margin::symmetric(18.0, 8.0)))
-            .show(ctx, |ui| {
+        egui::Panel::top("top")
+            .exact_size(60.0)
+            .frame(Frame::NONE.fill(if glass_on { Color32::TRANSPARENT } else { col_panel() }).inner_margin(Margin::symmetric(18, 8)))
+            .show(root, |ui| {
                 if glass_on {
-                    let sc = ctx.screen_rect();
-                    ui.painter().add(theme::glass_shape(ctx, Rect::from_min_size(sc.min, vec2(sc.width(), 60.0)), 0.0));
+                    let sc = ctx.content_rect();
+                    theme::paint_glass(ui, Rect::from_min_size(sc.min, vec2(sc.width(), 60.0)), theme::GlassKind::Bar, 0.0);
                 }
                 let drag = ui.interact(ui.max_rect(), egui::Id::new("titlebar_drag"), Sense::click_and_drag());
                 if drag.drag_started() {
@@ -1120,11 +1111,11 @@ impl App {
                         if ui.add(btn).on_hover_text("Downloads").clicked() {
                             self.show_dl = !self.show_dl;
                         }
-                        Frame::none()
+                        Frame::NONE
                             .fill(col_card())
                             .stroke(Stroke::new(1.0, col_card_hover()))
-                            .rounding(Rounding::same(18.0))
-                            .inner_margin(Margin::symmetric(14.0, 8.0))
+                            .corner_radius(CornerRadius::same(18))
+                            .inner_margin(Margin::symmetric(14, 8))
                             .show(ui, |ui| {
                                 let n = self.running.lock().unwrap().len();
                                 ui.horizontal(|ui| {
@@ -1151,7 +1142,8 @@ impl App {
         }
     }
 
-    fn dock(&mut self, ctx: &egui::Context) {
+    fn dock(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         let mut goto: Option<View> = None;
         let (mut toggle, mut start, mut stop) = (false, false, false);
         let mut sel_rect = Rect::NOTHING;
@@ -1173,16 +1165,16 @@ impl App {
         };
         let acts = [active_of(&View::Discover), active_of(&View::Home), active_of(&View::Instances)];
         // Floating dock (no panel): the whole button cluster is centred horizontally near the bottom.
-        let sc = ctx.screen_rect();
+        let sc = ctx.content_rect();
         if theme::dock_variant() == 1 {
             // Variant 1: full-width bar docked to the bottom edge.
-            egui::TopBottomPanel::bottom("dock_bar")
-                .exact_height(66.0)
-                .frame(Frame::none().fill(if theme::glass() { Color32::TRANSPARENT } else { col_panel() }))
-                .show(ctx, |ui| {
+            egui::Panel::bottom("dock_bar")
+                .exact_size(66.0)
+                .frame(Frame::NONE.fill(if theme::glass() { Color32::TRANSPARENT } else { col_panel() }))
+                .show(root, |ui| {
                     let bar = ui.max_rect();
                     if theme::glass() {
-                        ui.painter().add(theme::glass_shape(ctx, bar, 0.0));
+                        theme::paint_glass(ui, bar, theme::GlassKind::Bar, 0.0);
                     }
                     let (cy, acc) = (bar.center().y, col_accent());
                     {
@@ -1201,8 +1193,8 @@ impl App {
                     if bar.width() > 980.0 {
                         let lbl = Rect::from_min_size(egui::pos2(x, cy - 17.0), vec2(108.0, 34.0));
                         let p = ui.painter();
-                        p.rect_filled(lbl, Rounding::same(12.0), col_card());
-                        p.rect_stroke(lbl, Rounding::same(12.0), Stroke::new(1.0, col_card_hover()));
+                        p.rect_filled(lbl, CornerRadius::same(12), col_card());
+                        p.rect_stroke(lbl, CornerRadius::same(12), Stroke::new(1.0, col_card_hover()), egui::StrokeKind::Inside);
                         p.text(lbl.center(), Align2::CENTER_CENTER, "Instance:", FontId::proportional(13.0), TEXT);
                         x += 108.0 + 8.0;
                     }
@@ -1213,8 +1205,8 @@ impl App {
                     let resp = ui.allocate_rect(sr, Sense::click());
                     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
                     let p = ui.painter();
-                    p.rect_filled(sr, Rounding::same(12.0), col_card());
-                    p.rect_stroke(sr, Rounding::same(12.0), Stroke::new(1.0, mix(col_card_hover(), acc, 0.7 * t)));
+                    p.rect_filled(sr, CornerRadius::same(12), col_card());
+                    p.rect_stroke(sr, CornerRadius::same(12), Stroke::new(1.0, mix(col_card_hover(), acc, 0.7 * t)), egui::StrokeKind::Inside);
                     // keep the name clear of the dropdown arrow
                     let name_clip = Rect::from_min_max(sr.min, egui::pos2(sr.right() - 34.0, sr.bottom()));
                     p.with_clip_rect(name_clip).text(sr.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
@@ -1232,7 +1224,7 @@ impl App {
                     let col = if is_running { DANGER } else { acc };
                     for i in 1..=5 {
                         let e = i as f32 * 2.0;
-                        p.rect_filled(br.expand(e), Rounding::same(12.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
+                        p.rect_filled(br.expand(e), CornerRadius::from(12.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
                     }
                     gradient_rrect(p, br, 12.0, if sel_id.is_some() { col } else { col_card_hover() }, if sel_id.is_some() { mix(col, Color32::BLACK, 0.2) } else { col_card() });
                     let on = if is_running { Color32::WHITE } else { col_on_accent() };
@@ -1292,7 +1284,7 @@ impl App {
                 let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
                 let p = ui.painter();
                 gradient_rrect(p, sr, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
-                p.rect_stroke(sr, Rounding::same(16.0), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)));
+                p.rect_stroke(sr, CornerRadius::same(16), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)), egui::StrokeKind::Inside);
                 p.text(sr.left_top() + vec2(16.0, 15.0), Align2::LEFT_CENTER, "INSTANCE", FontId::proportional(10.0), MUTED);
                 p.text(sr.left_top() + vec2(16.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
                 let ac = sr.right_center() - vec2(20.0, 0.0);
@@ -1307,7 +1299,7 @@ impl App {
                 let col = if is_running { DANGER } else { col_accent() };
                 for i in 1..=5 {
                     let e = i as f32 * 2.0;
-                    p.rect_filled(bb.expand(e), Rounding::same(16.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
+                    p.rect_filled(bb.expand(e), CornerRadius::from(16.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
                 }
                 gradient_rrect(p, bb, 16.0, if sel_id.is_some() { col } else { col_card_hover() }, if sel_id.is_some() { mix(col, Color32::BLACK, 0.2) } else { col_card() });
                 p.text(bb.center(), Align2::CENTER_CENTER, if is_running { "⏹" } else { "▶" }, FontId::proportional(24.0), if is_running { Color32::WHITE } else { col_on_accent() });
@@ -1385,10 +1377,10 @@ impl App {
             let galley = ui.painter().layout_no_wrap(who, FontId::proportional(22.0), TEXT);
             let tag_h = galley.size().y + 14.0;
             // put the head itself at the vertical centre of the window
-            let head_top = ctx.screen_rect().center().y - size / 2.0;
+            let head_top = ctx.content_rect().center().y - size / 2.0;
             ui.add_space((head_top - ui.cursor().min.y - tag_h - 6.0).max(4.0));
             let (tag, _) = ui.allocate_exact_size(galley.size() + vec2(32.0, 14.0), Sense::hover());
-            ui.painter().rect_filled(tag, Rounding::same(8.0), Color32::from_black_alpha(190));
+            ui.painter().rect_filled(tag, CornerRadius::same(8), Color32::from_black_alpha(190));
             ui.painter().galley(tag.center() - galley.size() / 2.0, galley, TEXT);
             ui.add_space(6.0);
             open_skins = self.skins.hero_head(ui, ctx, &self.account, size);
@@ -1422,11 +1414,11 @@ impl App {
                 ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
                 for inst in &self.instances {
                     let (rect, resp) = ui.allocate_exact_size(vec2(cw, 104.0), Sense::click());
-                    let rr = Rounding::same(14.0);
+                    let rr = CornerRadius::same(14);
                     let hov = resp.hovered();
                     let t = tile_color(&inst.name);
                     gradient_rrect(ui.painter(), rect, 14.0, mix(col_card(), t, if hov { 0.30 } else { 0.17 }), mix(col_card(), Color32::BLACK, 0.25));
-                    ui.painter().rect_stroke(rect, rr, Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }));
+                    ui.painter().rect_stroke(rect, rr, Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }), egui::StrokeKind::Inside);
                     let p = ui.painter();
                     draw_tile(p, Rect::from_min_size(rect.min + vec2(20.0, 20.0), vec2(64.0, 64.0)), &inst.name);
                     p.text(
@@ -2069,7 +2061,7 @@ impl App {
                 ui.label("Name");
                 changed |= ui.add(egui::TextEdit::singleline(&mut inst.name).desired_width(f32::INFINITY)).changed();
                 ui.label("Max RAM (MB)");
-                changed |= ui.add(egui::DragValue::new(&mut inst.max_ram).clamp_range(512..=32768).speed(64)).changed();
+                changed |= ui.add(egui::DragValue::new(&mut inst.max_ram).range(512..=32768).speed(64)).changed();
                 ui.label("Java path (java = auto-download)");
                 changed |= ui.add(egui::TextEdit::singleline(&mut inst.java).desired_width(f32::INFINITY)).changed();
                 ui.add_space(6.0);
@@ -2120,7 +2112,7 @@ impl App {
                         ui.label(RichText::new(code.as_str()).size(34.0).color(col_accent()));
                         ui.horizontal(|ui| {
                             if ui.button("Copy code").clicked() {
-                                ui.output_mut(|o| o.copied_text = code.clone());
+                                ui.ctx().copy_text(code.clone());
                             }
                             if ui.button("Open page").clicked() {
                                 store::open_url(uri);
@@ -2166,11 +2158,11 @@ impl App {
             .order(Order::Foreground)
             .anchor(Align2::RIGHT_TOP, [-16.0, 60.0])
             .show(ctx, |ui| {
-                Frame::none()
+                Frame::NONE
                     .fill(col_panel())
                     .stroke(Stroke::new(1.0, col_card_hover()))
-                    .rounding(Rounding::same(14.0))
-                    .inner_margin(Margin::same(14.0))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(Margin::same(14))
                     .show(ui, |ui| {
                         ui.set_width(340.0);
                         let mut g = self.downloads.lock().unwrap();
@@ -2209,7 +2201,8 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = &ui.ctx().clone();
         let fresh: Vec<store::Instance> = std::mem::take(&mut *self.pending.lock().unwrap());
         if !fresh.is_empty() {
             for i in fresh {
@@ -2227,13 +2220,13 @@ impl eframe::App for App {
         } else {
             None
         };
-        theme::paint_backdrop(ctx);
+        theme::paint_backdrop(ui);
         self.sync_trail();
-        self.top_bar(ctx);
-        self.dock(ctx);
+        self.top_bar(ui);
+        self.dock(ui);
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(theme::surface()).inner_margin(Margin::symmetric(32.0, 26.0)))
-            .show(ctx, |ui| match self.view.clone() {
+            .frame(Frame::NONE.fill(theme::surface()).inner_margin(Margin::symmetric(32, 26)))
+            .show(ui, |ui| match self.view.clone() {
                 View::Home => self.home(ui, ctx),
                 View::Discover => self.discover(ui, ctx),
                 View::Skins => self.skins.ui(ui, ctx, &self.account),

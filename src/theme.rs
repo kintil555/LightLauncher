@@ -1,9 +1,10 @@
 use eframe::egui::{
-    self, epaint::Mesh, pos2, vec2, Color32, ColorImage, FontData, FontDefinitions, FontFamily, FontId, LayerId, Painter, Rect, Rounding,
-    Shape, Stroke, TextStyle, TextureHandle, TextureOptions,
+    self, epaint::Mesh, pos2, vec2, Color32, ColorImage, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Painter, Rect, Stroke,
+    TextStyle,
 };
+use eframe::egui_wgpu;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const TEXT: Color32 = Color32::from_rgb(236, 240, 245);
 pub const MUTED: Color32 = Color32::from_rgb(150, 162, 176);
@@ -175,25 +176,6 @@ pub fn paint_glass_bg(p: &Painter, r: Rect, accent: Color32) {
     blob(&p, pos2(r.left() + r.width() * 0.6, r.bottom() - r.height() * 0.1), s * 0.45, Color32::from_rgb(40, 150, 255).gamma_multiply(0.45));
 }
 
-/// Backdrop for the whole window (drawn first, below every panel). No-op outside glass mode.
-pub fn paint_backdrop(ctx: &egui::Context) {
-    if glass() {
-        let sc = ctx.screen_rect();
-        let g = glass_tex(ctx);
-        ctx.layer_painter(LayerId::background()).image(g.sharp.id(), sc, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-    }
-}
-
-/// Bright 1px edge along the top and a faint one along the left, like light catching frosted glass.
-pub fn glass_sheen(p: &Painter, r: Rect, radius: f32) {
-    if !glass() {
-        return;
-    }
-    let rad = radius.min(r.height() / 2.0).min(r.width() / 2.0);
-    p.line_segment([r.left_top() + vec2(rad, 0.5), r.right_top() + vec2(-rad, 0.5)], Stroke::new(1.0, Color32::from_white_alpha(90)));
-    p.line_segment([r.left_top() + vec2(0.5, rad), r.left_bottom() + vec2(0.5, -rad)], Stroke::new(1.0, Color32::from_white_alpha(28)));
-}
-
 // ---------- egui style ----------
 
 /// Hardcoded app font (Minecraft Five (FontStruct)), embedded in the binary. Swap the file to change it.
@@ -201,7 +183,7 @@ const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/MinecraftFive.otf");
 
 fn load_font(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert("app".into(), FontData::from_static(FONT_BYTES).tweak(egui::FontTweak { scale: 0.78, ..Default::default() }));
+    fonts.font_data.insert("app".into(), Arc::new(FontData::from_static(FONT_BYTES).tweak(egui::FontTweak { scale: 0.78, ..Default::default() })));
     // Front of the list; egui's built-in fonts stay behind it as fallback for symbols/emoji.
     for fam in [FontFamily::Proportional, FontFamily::Monospace] {
         if let Some(list) = fonts.families.get_mut(&fam) {
@@ -219,21 +201,22 @@ pub fn apply(ctx: &egui::Context) {
 
 /// Rebuild visuals from the current preferences (call after changing accent / look).
 pub fn restyle(ctx: &egui::Context) {
+    ensure_backdrop(ctx);
     let (accent, dim, card, hover) = (col_accent(), col_accent_dim(), col_card(), col_card_hover());
     let mut v = egui::Visuals::dark();
     v.panel_fill = surface();
     v.window_fill = if glass() { modal_fill() } else { col_panel() };
     v.extreme_bg_color = if glass() { Color32::from_black_alpha(90) } else { Color32::from_rgb(14, 15, 18) };
-    v.window_rounding = Rounding::same(16.0);
+    v.window_corner_radius = CornerRadius::same(16);
     v.window_stroke = Stroke::new(1.0, hover);
     v.selection.bg_fill = dim;
     v.selection.stroke = Stroke::new(1.0, TEXT);
     v.hyperlink_color = accent;
-    let r = Rounding::same(12.0);
-    v.widgets.noninteractive.rounding = r;
-    v.widgets.inactive.rounding = r;
-    v.widgets.hovered.rounding = r;
-    v.widgets.active.rounding = r;
+    let r = CornerRadius::same(12);
+    v.widgets.noninteractive.corner_radius = r;
+    v.widgets.inactive.corner_radius = r;
+    v.widgets.hovered.corner_radius = r;
+    v.widgets.active.corner_radius = r;
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
@@ -253,7 +236,7 @@ pub fn restyle(ctx: &egui::Context) {
         v.window_shadow.color = Color32::from_black_alpha(110);
     }
     ctx.set_visuals(v);
-    ctx.style_mut(|s| {
+    ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(10.0, 12.0);
         s.spacing.interact_size.y = 30.0;
         s.spacing.scroll.bar_width = 8.0;
@@ -266,33 +249,140 @@ pub fn restyle(ctx: &egui::Context) {
     });
 }
 
-// ---------- frosted glass: scene textures + plates ----------
+// ---------- frosted glass (egui_glass) ----------
 //
-// egui cannot sample what it already drew, so the backdrop is a known procedural scene (gradient, glows
-// and shaded orbs). It is rendered once as a sharp texture and once Gaussian-blurred. Every glass plate
-// shows the blurred texture at the same screen position, which is exactly what a real backdrop blur of
-// that scene would give, then adds tint, an angle-dependent rim and a top highlight.
+// egui paints in a single pass, so panels cannot sample what is already on screen. egui_glass solves this
+// on the GPU: we register one backdrop image (a procedural scene tinted by the accent colour), draw it
+// behind everything, and every glass surface refracts, blurs and tints that same image at its own screen
+// position. The scene is only re-uploaded when the accent colour changes.
 
-struct GlassTex {
-    key: (u32, u32, [u8; 3]),
-    sharp: TextureHandle,
-    blur: TextureHandle,
+use egui_glass::GlassStyle;
+
+static RENDER_STATE: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
+static BACKDROP_ACCENT: Mutex<Option<[u8; 3]>> = Mutex::new(None);
+
+/// Which kind of glass surface to paint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GlassKind {
+    /// Full-width bars (title bar, dock): flat frosted sheet, no rounded corners.
+    Bar,
+    /// Cards and tiles on pages.
+    Card,
+    /// Modal windows: heavier frost and tint so text stays readable over busy content.
+    Modal,
 }
 
-static GLASS_CACHE: Mutex<Option<Arc<GlassTex>>> = Mutex::new(None);
+/// Material for a surface of `kind` with the given corner radius.
+pub fn glass_style(kind: GlassKind, radius: f32) -> GlassStyle {
+    let base = GlassStyle::panel_dark().with_corner_radius(radius);
+    match kind {
+        GlassKind::Bar => GlassStyle {
+            blur: 34.0,
+            refraction: 0.0,
+            edge_width: 1.0,
+            tint: Color32::from_rgba_unmultiplied(12, 16, 44, 105),
+            brightness: 0.8,
+            saturation: 1.2,
+            specular: 0.12,
+            border: 0.22,
+            shadow: 0.0,
+            ..base
+        },
+        GlassKind::Card => GlassStyle {
+            blur: 26.0,
+            refraction: 7.0,
+            edge_width: 10.0,
+            chromatic: 0.12,
+            tint: Color32::from_rgba_unmultiplied(16, 20, 52, 96),
+            brightness: 0.9,
+            saturation: 1.25,
+            specular: 0.38,
+            border: 0.32,
+            shadow: 0.2,
+            shadow_radius: 14.0,
+            shadow_offset: 4.0,
+            ..base
+        },
+        GlassKind::Modal => GlassStyle {
+            blur: 44.0,
+            refraction: 8.0,
+            edge_width: 12.0,
+            chromatic: 0.1,
+            tint: Color32::from_rgba_unmultiplied(12, 14, 40, 170),
+            brightness: 0.82,
+            saturation: 1.15,
+            specular: 0.4,
+            border: 0.38,
+            shadow: 0.35,
+            shadow_radius: 26.0,
+            shadow_offset: 8.0,
+            ..base
+        },
+    }
+}
+
+/// Paints a glass surface filling `rect`. Call it before the content that sits on top.
+pub fn paint_glass(ui: &egui::Ui, rect: Rect, kind: GlassKind, radius: f32) {
+    egui_glass::paint_glass(ui, rect, &glass_style(kind, radius));
+}
+
+/// A card: frosted glass in glass mode, a flat rounded frame otherwise. `margin` is the inner padding.
+pub fn card_frame<R>(ui: &mut egui::Ui, radius: f32, margin: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    if glass() {
+        egui_glass::Glass::new(glass_style(GlassKind::Card, radius)).inner_margin(egui::Margin::same(margin)).preserve_theme(true).show(ui, add).inner
+    } else {
+        egui::Frame::NONE
+            .fill(col_card())
+            .stroke(Stroke::new(1.0, lerp(col_card(), col_card_hover(), 0.7)))
+            .corner_radius(CornerRadius::from(radius))
+            .inner_margin(egui::Margin::same(margin))
+            .show(ui, add)
+            .inner
+    }
+}
+
+/// Keeps the wgpu render state so the backdrop can be re-uploaded when the accent changes. Call once at start-up.
+pub fn init_glass(cc: &eframe::CreationContext<'_>) {
+    if let Some(rs) = cc.wgpu_render_state.as_ref() {
+        egui_glass::init(rs, 1);
+        let _ = RENDER_STATE.set(rs.clone());
+        ensure_backdrop(&cc.egui_ctx);
+    }
+}
+
+/// Uploads the backdrop scene for the current accent if it is not the one already on the GPU.
+pub fn ensure_backdrop(ctx: &egui::Context) {
+    let Some(rs) = RENDER_STATE.get() else { return };
+    let acc = accent_rgb();
+    let mut cur = BACKDROP_ACCENT.lock().unwrap();
+    if *cur == Some(acc) {
+        return;
+    }
+    let (w, h) = (640usize, 360usize);
+    egui_glass::set_backdrop(ctx, rs, &scene_image(w, h, acc));
+    *cur = Some(acc);
+}
+
+/// Draws the backdrop over the whole window (call first each frame, before any panel). No-op outside glass mode.
+pub fn paint_backdrop(ui: &mut egui::Ui) {
+    if glass() && RENDER_STATE.get().is_some() {
+        ensure_backdrop(&ui.ctx().clone());
+        let r = ui.ctx().content_rect();
+        egui_glass::show_backdrop(ui, r);
+    }
+}
 
 fn smooth(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Sharp scene as linear-ish RGB floats (0..255), size w x h.
-fn render_scene(w: usize, h: usize, acc: [u8; 3]) -> Vec<[f32; 3]> {
+/// The scene frosted glass sits on: dark gradient, large soft glows and a few lit orbs (so refraction and blur are visible).
+fn scene_image(w: usize, h: usize, acc: [u8; 3]) -> ColorImage {
     let (wf, hf) = (w as f32, h as f32);
     let top = [28.0, 22.0, 72.0];
     let bot = [8.0, 24.0, 52.0];
     let accf = [acc[0] as f32, acc[1] as f32, acc[2] as f32];
-    // (cx, cy, radius (fraction of height), colour, is_orb)
     let glows: [(f32, f32, f32, [f32; 3]); 3] = [
         (0.18, 0.25, 0.75, accf),
         (0.82, 0.15, 0.62, [150.0, 90.0, 255.0]),
@@ -308,15 +398,14 @@ fn render_scene(w: usize, h: usize, acc: [u8; 3]) -> Vec<[f32; 3]> {
         let n = (x * x + y * y + z * z).sqrt();
         (x / n, y / n, z / n)
     };
-    let mut out = vec![[0.0f32; 3]; w * h];
+    let mut rgb = Vec::with_capacity(w * h * 3);
     for y in 0..h {
         for x in 0..w {
-            let (u, v) = (x as f32 / wf, y as f32 / hf);
-            let t = (u + v) * 0.5;
+            let t = (x as f32 / wf + y as f32 / hf) * 0.5;
             let mut c = [top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t];
             let (px, py) = (x as f32, y as f32);
             for (gx, gy, gr, gc) in glows {
-                let d = (((px - gx * wf).powi(2) + (py - gy * hf).powi(2)).sqrt()) / (gr * hf);
+                let d = ((px - gx * wf).powi(2) + (py - gy * hf).powi(2)).sqrt() / (gr * hf);
                 let a = (1.0 - d).clamp(0.0, 1.0);
                 let a = a * a * 0.55;
                 for k in 0..3 {
@@ -331,8 +420,7 @@ fn render_scene(w: usize, h: usize, acc: [u8; 3]) -> Vec<[f32; 3]> {
                     let cover = smooth(1.0 + 1.0 / r, 1.0 - 1.0 / r, d);
                     let dd = d.min(1.0);
                     let nz = (1.0 - dd * dd).sqrt();
-                    let (nx, ny) = (dx / r, dy / r);
-                    let diff = (nx * light.0 + ny * light.1 + nz * light.2).max(0.0);
+                    let diff = ((dx / r) * light.0 + (dy / r) * light.1 + nz * light.2).max(0.0);
                     let spec = diff.powf(28.0) * 0.45;
                     for k in 0..3 {
                         let lit = oc[k] * (0.26 + 0.82 * diff) + 255.0 * spec;
@@ -340,167 +428,8 @@ fn render_scene(w: usize, h: usize, acc: [u8; 3]) -> Vec<[f32; 3]> {
                     }
                 }
             }
-            out[y * w + x] = c;
+            rgb.extend(c.map(|v| v.clamp(0.0, 255.0) as u8));
         }
     }
-    out
-}
-
-fn box_blur(src: &[[f32; 3]], w: usize, h: usize, rad: usize) -> Vec<[f32; 3]> {
-    let mut a = src.to_vec();
-    let mut b = vec![[0.0f32; 3]; w * h];
-    for _ in 0..3 {
-        // horizontal
-        for y in 0..h {
-            for x in 0..w {
-                let (lo, hi) = (x.saturating_sub(rad), (x + rad).min(w - 1));
-                let mut acc = [0.0f32; 3];
-                for xi in lo..=hi {
-                    for k in 0..3 {
-                        acc[k] += a[y * w + xi][k];
-                    }
-                }
-                let n = (hi - lo + 1) as f32;
-                b[y * w + x] = [acc[0] / n, acc[1] / n, acc[2] / n];
-            }
-        }
-        // vertical
-        for y in 0..h {
-            let (lo, hi) = (y.saturating_sub(rad), (y + rad).min(h - 1));
-            let n = (hi - lo + 1) as f32;
-            for x in 0..w {
-                let mut acc = [0.0f32; 3];
-                for yi in lo..=hi {
-                    for k in 0..3 {
-                        acc[k] += b[yi * w + x][k];
-                    }
-                }
-                a[y * w + x] = [acc[0] / n, acc[1] / n, acc[2] / n];
-            }
-        }
-    }
-    a
-}
-
-fn to_image(px: &[[f32; 3]], w: usize, h: usize) -> ColorImage {
-    let rgb: Vec<u8> = px.iter().flat_map(|c| c.map(|v| v.clamp(0.0, 255.0) as u8)).collect();
     ColorImage::from_rgb([w, h], &rgb)
-}
-
-fn glass_tex(ctx: &egui::Context) -> Arc<GlassTex> {
-    let sc = ctx.screen_rect();
-    let acc = accent_rgb();
-    // render at half the point size (capped); the blurred copy at a quarter
-    let w = ((sc.width() / 2.0) as usize).clamp(64, 800) & !1;
-    let h = ((sc.height() / 2.0) as usize).clamp(64, 450) & !1;
-    let key = (w as u32, h as u32, acc);
-    let mut cache = GLASS_CACHE.lock().unwrap();
-    if let Some(g) = cache.as_ref() {
-        if g.key == key {
-            return g.clone();
-        }
-    }
-    let sharp = render_scene(w, h, acc);
-    let (qw, qh) = (w / 2, h / 2);
-    let mut small = vec![[0.0f32; 3]; qw * qh];
-    for y in 0..qh {
-        for x in 0..qw {
-            let mut a = [0.0f32; 3];
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let p = sharp[(y * 2 + dy) * w + x * 2 + dx];
-                for k in 0..3 {
-                    a[k] += p[k] * 0.25;
-                }
-            }
-            small[y * qw + x] = a;
-        }
-    }
-    // ~28 px of blur radius on screen (each box pass), three passes ~ Gaussian
-    let blurred = box_blur(&small, qw, qh, 7);
-    let g = Arc::new(GlassTex {
-        key,
-        sharp: ctx.load_texture("glass_sharp", to_image(&sharp, w, h), TextureOptions::LINEAR),
-        blur: ctx.load_texture("glass_blur", to_image(&blurred, qw, qh), TextureOptions::LINEAR),
-    });
-    *cache = Some(g.clone());
-    g
-}
-
-/// Rounded-rect outline points with outward normals (clockwise from the top-left corner arc).
-fn rrect_ring(rect: Rect, radius: f32) -> Vec<(egui::Pos2, egui::Vec2)> {
-    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
-    if r < 0.5 {
-        let n = [(vec2(-1.0, -1.0), rect.left_top()), (vec2(1.0, -1.0), rect.right_top()), (vec2(1.0, 1.0), rect.right_bottom()), (vec2(-1.0, 1.0), rect.left_bottom())];
-        return n.iter().map(|(v, p)| (*p, v.normalized())).collect();
-    }
-    let corners = [
-        (rect.left() + r, rect.top() + r, 180.0f32),
-        (rect.right() - r, rect.top() + r, 270.0),
-        (rect.right() - r, rect.bottom() - r, 0.0),
-        (rect.left() + r, rect.bottom() - r, 90.0),
-    ];
-    let mut pts = Vec::with_capacity(40);
-    for (cx, cy, start) in corners {
-        for i in 0..=6 {
-            let a = (start + i as f32 * 15.0).to_radians();
-            let n = vec2(a.cos(), a.sin());
-            pts.push((pos2(cx, cy) + n * r, n));
-        }
-    }
-    pts
-}
-
-/// A frosted glass plate: blurred scene + tint + rim light + top highlight. Draw it before the content.
-pub fn glass_shape(ctx: &egui::Context, rect: Rect, radius: f32) -> Shape {
-    let g = glass_tex(ctx);
-    let sc = ctx.screen_rect();
-    let ring = rrect_ring(rect, radius);
-    let uv = |p: egui::Pos2| pos2((p.x - sc.left()) / sc.width(), (p.y - sc.top()) / sc.height());
-    let fan = |tex: Option<egui::TextureId>, col: Color32| {
-        let mut m = match tex {
-            Some(t) => Mesh::with_texture(t),
-            None => Mesh::default(),
-        };
-        let c = rect.center();
-        m.vertices.push(egui::epaint::Vertex { pos: c, uv: if tex.is_some() { uv(c) } else { egui::epaint::WHITE_UV }, color: col });
-        for (p, _) in &ring {
-            m.vertices.push(egui::epaint::Vertex { pos: *p, uv: if tex.is_some() { uv(*p) } else { egui::epaint::WHITE_UV }, color: col });
-        }
-        let n = ring.len() as u32;
-        for i in 0..n {
-            m.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % n]);
-        }
-        Shape::mesh(m)
-    };
-    let mut shapes = vec![
-        fan(Some(g.blur.id()), Color32::WHITE),
-        // dark-blue tint keeps text readable over bright orbs, then a faint white lift
-        fan(None, Color32::from_rgba_unmultiplied(10, 12, 30, 150)),
-    ];
-    // top highlight: soft white falling off over 18 px
-    let hl_h = 18.0f32.min(rect.height());
-    let inset = radius.min(rect.height() / 2.0).min(rect.width() / 2.0);
-    let (x0, x1) = (rect.left() + inset * 0.6, rect.right() - inset * 0.6);
-    if x1 > x0 {
-        let mut m = Mesh::default();
-        let (a, b) = (Color32::from_white_alpha(30), Color32::TRANSPARENT);
-        for (pos, c) in [(pos2(x0, rect.top()), a), (pos2(x1, rect.top()), a), (pos2(x1, rect.top() + hl_h), b), (pos2(x0, rect.top() + hl_h), b)] {
-            m.colored_vertex(pos, c);
-        }
-        m.add_triangle(0, 1, 2);
-        m.add_triangle(0, 2, 3);
-        shapes.push(Shape::mesh(m));
-    }
-    // rim: bright where the edge faces the light (top-left), faint opposite (bottom-right)
-    let l = vec2(-0.70, -0.72);
-    let n = ring.len();
-    for i in 0..n {
-        let (p0, n0) = ring[i];
-        let (p1, n1) = ring[(i + 1) % n];
-        let nn = (n0 + n1).normalized();
-        let d = nn.dot(l);
-        let a = 26.0 + 150.0 * d.max(0.0).powf(1.5) + 40.0 * (-d).max(0.0);
-        shapes.push(Shape::line_segment([p0, p1], Stroke::new(1.2, Color32::from_white_alpha(a.min(255.0) as u8))));
-    }
-    Shape::Vec(shapes)
 }

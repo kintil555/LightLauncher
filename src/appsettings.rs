@@ -2,7 +2,7 @@
 //! moving the app data folder to another directory.
 use crate::skinview::mix;
 use crate::{runtime, store, theme, theme::*};
-use eframe::egui::{self, vec2, Align, Button, Frame, Layout, Margin, ProgressBar, RichText, Rounding, ScrollArea, Stroke, Ui};
+use eframe::egui::{self, vec2, Align, Button, Frame, Layout, Margin, ProgressBar, RichText, CornerRadius, ScrollArea, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -470,7 +470,7 @@ fn pref_card(ui: &mut Ui, w: f32, selected: bool, glass: bool, dock: u8, acc: eg
     let p = ui.painter();
     p.rect_filled(rect, 14.0, col_card());
     let border = if selected { Stroke::new(2.0, acc) } else { Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }) };
-    p.rect_stroke(rect, 14.0, border);
+    p.rect_stroke(rect, 14.0, border, egui::StrokeKind::Inside);
 
     let inner = Rect::from_min_size(rect.left_top() + vec2(10.0, 10.0), vec2(w - 20.0, 110.0));
     let u = inner.width() / 300.0;
@@ -492,7 +492,7 @@ fn pref_card(ui: &mut Ui, w: f32, selected: bool, glass: bool, dock: u8, acc: eg
         let r = Rect::from_min_size(pos2_(inner.left() + 10.0 * u, y), vec2(inner.width() - 20.0 * u, 21.0 * u));
         if glass {
             clip.rect_filled(r, 5.0 * u, Color32::from_white_alpha(28));
-            clip.rect_stroke(r, 5.0 * u, Stroke::new(1.0, Color32::from_white_alpha(60)));
+            clip.rect_stroke(r, 5.0 * u, Stroke::new(1.0, Color32::from_white_alpha(60)), egui::StrokeKind::Inside);
             clip.line_segment([r.left_top() + vec2(5.0 * u, 0.5), r.right_top() + vec2(-5.0 * u, 0.5)], Stroke::new(1.0, Color32::from_white_alpha(100)));
         } else {
             clip.rect_filled(r, 5.0 * u, Color32::from_rgb(39, 41, 46));
@@ -502,7 +502,7 @@ fn pref_card(ui: &mut Ui, w: f32, selected: bool, glass: bool, dock: u8, acc: eg
         clip.rect_filled(Rect::from_min_size(r.left_top() + vec2(21.0 * u, 11.0 * u), vec2(70.0 * u, 2.5 * u)), 1.0, Color32::from_gray(150));
     }
     mini_dock(&clip, inner, u, dock, glass, acc);
-    p.rect_stroke(inner, 0.0, Stroke::new(1.0, Color32::from_white_alpha(18)));
+    p.rect_stroke(inner, 0.0, Stroke::new(1.0, Color32::from_white_alpha(18)), egui::StrokeKind::Inside);
 
     p.text(rect.left_top() + vec2(14.0, 132.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(15.0), TEXT);
     p.text(rect.left_top() + vec2(14.0, 154.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(11.0), MUTED);
@@ -675,7 +675,7 @@ impl SettingsUi {
             return;
         }
         self.poll(ctx, instances);
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
         egui::Area::new(egui::Id::new("app_settings_backdrop"))
@@ -700,17 +700,17 @@ impl SettingsUi {
             .fixed_size(size)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .frame(
-                Frame::window(&ctx.style())
+                Frame::window(&ctx.global_style())
                     .fill(if theme::glass() { egui::Color32::TRANSPARENT } else { col_bg() })
                     .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
-                    .rounding(Rounding::same(16.0))
+                    .corner_radius(CornerRadius::same(16))
                     .inner_margin(Margin::ZERO),
             )
             .show(ctx, |ui| {
                 if theme::glass() {
-                    ui.painter().add(theme::glass_shape(ctx, ui.max_rect(), 16.0));
+                    theme::paint_glass(ui, ui.max_rect(), theme::GlassKind::Modal, 16.0);
                 }
-                Frame::none().inner_margin(Margin::symmetric(20.0, 14.0)).show(ui, |ui| {
+                Frame::NONE.inner_margin(Margin::symmetric(20, 14)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Settings").size(20.0).strong().color(TEXT));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -726,7 +726,7 @@ impl SettingsUi {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.allocate_ui_with_layout(vec2(nav_w, body_h), Layout::top_down(Align::Min), |ui| {
                         ui.set_min_size(vec2(nav_w, body_h));
-                        Frame::none().inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                        Frame::NONE.inner_margin(Margin::same(12)).show(ui, |ui| {
                             ui.set_width(nav_w - 24.0);
                             ui.label(RichText::new("APP").size(11.0).strong().color(MUTED));
                             ui.add_space(4.0);
@@ -740,7 +740,7 @@ impl SettingsUi {
                                 let b = Button::new(RichText::new(format!("{icon}  {label}")).color(if sel { col_accent() } else { TEXT }))
                                     .fill(if sel { mix(col_card(), col_accent(), 0.22) } else { egui::Color32::TRANSPARENT })
                                     .stroke(Stroke::NONE)
-                                    .rounding(Rounding::same(8.0))
+                                    .corner_radius(CornerRadius::same(8))
                                     .min_size(vec2(nav_w - 24.0, 34.0));
                                 if ui.add(b).clicked() {
                                     self.tab = t;
@@ -757,7 +757,7 @@ impl SettingsUi {
                     let w = size.x - nav_w - 1.0;
                     ui.allocate_ui_with_layout(vec2(w, body_h), Layout::top_down(Align::Min), |ui| {
                         ScrollArea::vertical().auto_shrink([false, false]).max_height(body_h).show(ui, |ui| {
-                            Frame::none().inner_margin(Margin::symmetric(20.0, 14.0)).show(ui, |ui| {
+                            Frame::NONE.inner_margin(Margin::symmetric(20, 14)).show(ui, |ui| {
                                 ui.set_width(w - 40.0 - 8.0);
                                 self.content(ui, ctx, busy);
                             });

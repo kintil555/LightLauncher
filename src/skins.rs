@@ -3,7 +3,7 @@
 use crate::skinview::{self, gradient_rrect, grid_cols, mix, SkinTex};
 use crate::{auth, store, theme::*};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Button, Color32, Context, FontId, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit,
+    self, pos2, vec2, Align2, Button, Color32, Context, FontId, Rect, RichText, CornerRadius, ScrollArea, Sense, Stroke, TextEdit,
     TextureHandle, Ui,
 };
 use serde::{Deserialize, Serialize};
@@ -464,7 +464,7 @@ impl SkinsUi {
             ui.label(RichText::new("Preview").size(18.0).strong());
             let (rect, resp) = ui.allocate_exact_size(vec2(280.0, (avail_h - 190.0).clamp(150.0, 380.0)), Sense::drag());
             gradient_rrect(ui.painter(), rect, 16.0, Color32::from_rgb(34, 48, 66), Color32::from_rgb(15, 20, 27));
-            ui.painter().rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0, col_card_hover()));
+            ui.painter().rect_stroke(rect, CornerRadius::same(16), Stroke::new(1.0, col_card_hover()), egui::StrokeKind::Inside);
             let sel = self.selected();
             let skin = sel.as_ref().and_then(|e| self.tex_for(ctx, &e.id));
             match (&sel, &skin) {
@@ -529,7 +529,7 @@ impl SkinsUi {
                     let (rect, resp) = ui.allocate_exact_size(vec2(cw, ch), Sense::click());
                     let hov = resp.hovered();
                     gradient_rrect(ui.painter(), rect, 14.0, mix(col_card(), col_accent_dim(), if hov { 0.3 } else { 0.14 }), mix(col_card(), Color32::BLACK, 0.3));
-                    ui.painter().rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }));
+                    ui.painter().rect_stroke(rect, CornerRadius::same(14), Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }), egui::StrokeKind::Inside);
                     ui.painter().text(rect.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, "+", FontId::proportional(40.0), col_accent());
                     ui.painter().text(rect.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Add a skin", FontId::proportional(15.0), TEXT);
                     if resp.clicked() {
@@ -549,8 +549,9 @@ impl SkinsUi {
                         );
                         ui.painter().rect_stroke(
                             rect,
-                            Rounding::same(14.0),
+                            CornerRadius::same(14),
                             Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }),
+                            egui::StrokeKind::Inside,
                         );
                         let prev = Rect::from_min_max(rect.min + vec2(10.0, 12.0), pos2(rect.max.x - 10.0, rect.max.y - 38.0));
                         if let Some(tx) = self.tex_for(ctx, &e.id) {
@@ -567,7 +568,7 @@ impl SkinsUi {
                         if hov || sel {
                             let pr = Rect::from_min_size(pos2(rect.max.x - 34.0, rect.min.y + 8.0), vec2(26.0, 26.0));
                             let pr_resp = ui.interact(pr, ui.id().with(("skin-edit", &e.id)), Sense::click());
-                            ui.painter().rect_filled(pr, Rounding::same(8.0), if pr_resp.hovered() { col_card_hover() } else { Color32::from_black_alpha(110) });
+                            ui.painter().rect_filled(pr, CornerRadius::same(8), if pr_resp.hovered() { col_card_hover() } else { Color32::from_black_alpha(110) });
                             ui.painter().text(pr.center(), Align2::CENTER_CENTER, "✏", FontId::proportional(14.0), TEXT);
                             if pr_resp.clicked() {
                                 edit = Some(e.id.clone());
@@ -606,7 +607,7 @@ impl SkinsUi {
         let title = if d.editing.is_some() { "Edit skin" } else { "Adding a skin" };
         let cape_tex = self.cape_for(&d.cape);
         let owned: Vec<(String, String)> = self.capes.iter().map(|c| (c.id.clone(), c.alias.clone())).collect();
-        egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(22.0))).open(&mut open).show(ctx, |ui| {
+        egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(22))).open(&mut open).show(ctx, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
                 let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 300.0), Sense::drag());
@@ -661,7 +662,7 @@ impl SkinsUi {
                         let (r, resp) = ui.allocate_exact_size(vec2(56.0, 80.0), Sense::click());
                         let sel = d.cape.is_none();
                         gradient_rrect(ui.painter(), r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
-                        ui.painter().rect_stroke(r, Rounding::same(10.0), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }));
+                        ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }), egui::StrokeKind::Inside);
                         ui.painter().text(r.center(), Align2::CENTER_CENTER, "No\ncape", FontId::proportional(13.0), MUTED);
                         if resp.clicked() {
                             d.cape = None;
@@ -672,7 +673,7 @@ impl SkinsUi {
                             let sel = d.cape.as_deref() == Some(id.as_str());
                             gradient_rrect(ui.painter(), r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
                             ui.painter().image(tx.id(), r.shrink(5.0), cape_uv(), Color32::WHITE);
-                            ui.painter().rect_stroke(r, Rounding::same(10.0), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }));
+                            ui.painter().rect_stroke(r, CornerRadius::same(10), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }), egui::StrokeKind::Inside);
                             if resp.on_hover_text(alias).clicked() {
                                 d.cape = Some(id.clone());
                             }
