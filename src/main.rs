@@ -1397,7 +1397,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading("Instances");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if accent_button(ui, "＋ New instance").clicked() {
+                if accent_button(ui, "+ New instance").clicked() {
                     new = true;
                 }
             });
@@ -1835,7 +1835,7 @@ impl App {
                     if accent_button(ui, "Install").clicked() {
                         go = true;
                     }
-                    if ui.button("＋ New instance").clicked() {
+                    if ui.button("+ New instance").clicked() {
                         new = true;
                     }
                 });

@@ -4,7 +4,7 @@ use eframe::egui::{
 };
 use eframe::egui_wgpu;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 
 pub const TEXT: Color32 = Color32::from_rgb(236, 240, 245);
 pub const MUTED: Color32 = Color32::from_rgb(150, 162, 176);
@@ -178,13 +178,13 @@ pub fn paint_glass_bg(p: &Painter, r: Rect, accent: Color32) {
 
 // ---------- egui style ----------
 
-/// Hardcoded app font (Minecraft Five (FontStruct)), embedded in the binary. Swap the file to change it.
-const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/MinecraftFive.otf");
+/// Default app font: Inter (SIL OFL, see assets/fonts/Inter-license.txt), embedded in the binary.
+const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
 
 fn load_font(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert("app".into(), Arc::new(FontData::from_static(FONT_BYTES).tweak(egui::FontTweak { scale: 0.78, ..Default::default() })));
-    // Front of the list; egui's built-in fonts stay behind it as fallback for symbols/emoji.
+    fonts.font_data.insert("app".into(), Arc::new(FontData::from_static(FONT_BYTES)));
+    // Front of the list; egui's built-in fonts stay behind it as fallback for symbols/emoji Inter does not have.
     for fam in [FontFamily::Proportional, FontFamily::Monospace] {
         if let Some(list) = fonts.families.get_mut(&fam) {
             list.insert(0, "app".into());
@@ -258,7 +258,12 @@ pub fn restyle(ctx: &egui::Context) {
 use egui_glass::GlassStyle;
 
 static RENDER_STATE: OnceLock<egui_wgpu::RenderState> = OnceLock::new();
-static BACKDROP_ACCENT: Mutex<Option<[u8; 3]>> = Mutex::new(None);
+static BACKDROP_READY: AtomicBool = AtomicBool::new(false);
+
+/// Wallpaper the glass sits on (embedded; replace the file to change it).
+const BACKDROP_BYTES: &[u8] = include_bytes!("../assets/glass_bg.jpg");
+/// The wallpaper is dimmed on load so the light UI text stays readable on and behind the glass (1.0 = unchanged).
+const BACKDROP_DIM: f32 = 0.52;
 
 /// Which kind of glass surface to paint.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -276,25 +281,25 @@ pub fn glass_style(kind: GlassKind, radius: f32) -> GlassStyle {
     let base = GlassStyle::panel_dark().with_corner_radius(radius);
     match kind {
         GlassKind::Bar => GlassStyle {
-            blur: 34.0,
+            blur: 22.0,
             refraction: 0.0,
             edge_width: 1.0,
-            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 12),
             brightness: 1.0,
-            saturation: 1.35,
+            saturation: 1.15,
             specular: 0.2,
             border: 0.3,
             shadow: 0.0,
             ..base
         },
         GlassKind::Card => GlassStyle {
-            blur: 22.0,
-            refraction: 9.0,
+            blur: 14.0,
+            refraction: 10.0,
             edge_width: 12.0,
-            chromatic: 0.18,
-            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            chromatic: 0.2,
+            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 10),
             brightness: 1.0,
-            saturation: 1.4,
+            saturation: 1.15,
             specular: 0.5,
             border: 0.4,
             shadow: 0.2,
@@ -303,13 +308,13 @@ pub fn glass_style(kind: GlassKind, radius: f32) -> GlassStyle {
             ..base
         },
         GlassKind::Modal => GlassStyle {
-            blur: 44.0,
+            blur: 30.0,
             refraction: 8.0,
             edge_width: 12.0,
             chromatic: 0.1,
-            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
-            brightness: 0.92,
-            saturation: 1.3,
+            tint: Color32::from_rgba_unmultiplied(0, 0, 0, 55),
+            brightness: 1.0,
+            saturation: 1.1,
             specular: 0.4,
             border: 0.38,
             shadow: 0.35,
@@ -376,7 +381,7 @@ pub fn glass_window<R>(
                 }
                 let header = |ui: &mut egui::Ui, close: &mut bool| {
                     ui.label(egui::RichText::new(title).size(18.0).strong().color(col_accent()));
-                    if has_close && ui.small_button("\u{2715}").clicked() {
+                    if has_close && ui.small_button("\u{2716}").clicked() {
                         *close = true;
                     }
                 };
@@ -385,7 +390,7 @@ pub fn glass_window<R>(
                         ui.label(egui::RichText::new(title).size(18.0).strong().color(col_accent()));
                         if has_close {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button("\u{2715}").clicked() {
+                                if ui.small_button("\u{2716}").clicked() {
                                     close = true;
                                 }
                             });
@@ -416,17 +421,25 @@ pub fn init_glass(cc: &eframe::CreationContext<'_>) {
     }
 }
 
-/// Uploads the backdrop scene for the current accent if it is not the one already on the GPU.
+/// Uploads the wallpaper once. Called at the start of a frame, never mid-frame (the previous texture is freed).
 pub fn ensure_backdrop(ctx: &egui::Context) {
     let Some(rs) = RENDER_STATE.get() else { return };
-    let acc = accent_rgb();
-    let mut cur = BACKDROP_ACCENT.lock().unwrap();
-    if *cur == Some(acc) {
+    if BACKDROP_READY.swap(true, Relaxed) {
         return;
     }
-    let (w, h) = (480usize, 270usize);
-    egui_glass::set_backdrop(ctx, rs, &scene_image(w, h, acc));
-    *cur = Some(acc);
+    egui_glass::set_backdrop(ctx, rs, &wallpaper());
+}
+
+fn wallpaper() -> ColorImage {
+    match image::load_from_memory(BACKDROP_BYTES) {
+        Ok(img) => {
+            let img = img.to_rgb8();
+            let (w, h) = (img.width() as usize, img.height() as usize);
+            let rgb: Vec<u8> = img.as_raw().iter().map(|v| (f32::from(*v) * BACKDROP_DIM) as u8).collect();
+            ColorImage::from_rgb([w, h], &rgb)
+        }
+        Err(_) => ColorImage::filled([16, 16], Color32::from_rgb(40, 34, 70)),
+    }
 }
 
 /// Draws the backdrop over the whole window (call first each frame, before any panel). No-op outside glass mode.
@@ -436,66 +449,4 @@ pub fn paint_backdrop(ui: &mut egui::Ui) {
         let r = ui.ctx().content_rect();
         egui_glass::show_backdrop(ui, r);
     }
-}
-
-fn smooth(a: f32, b: f32, x: f32) -> f32 {
-    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// The scene frosted glass sits on: dark gradient, large soft glows and a few lit orbs (so refraction and blur are visible).
-fn scene_image(w: usize, h: usize, acc: [u8; 3]) -> ColorImage {
-    let (wf, hf) = (w as f32, h as f32);
-    let top = [52.0, 44.0, 130.0];
-    let bot = [18.0, 52.0, 110.0];
-    let accf = [acc[0] as f32, acc[1] as f32, acc[2] as f32];
-    let glows: [(f32, f32, f32, [f32; 3]); 3] = [
-        (0.18, 0.25, 0.75, accf),
-        (0.82, 0.15, 0.62, [150.0, 90.0, 255.0]),
-        (0.60, 0.92, 0.78, [40.0, 150.0, 255.0]),
-    ];
-    let orbs: [(f32, f32, f32, [f32; 3]); 3] = [
-        (0.17, 0.34, 0.19, accf),
-        (0.84, 0.26, 0.11, [170.0, 110.0, 255.0]),
-        (0.66, 0.84, 0.15, [60.0, 170.0, 255.0]),
-    ];
-    let light = {
-        let (x, y, z) = (-0.45f32, -0.55f32, 0.70f32);
-        let n = (x * x + y * y + z * z).sqrt();
-        (x / n, y / n, z / n)
-    };
-    let mut rgb = Vec::with_capacity(w * h * 3);
-    for y in 0..h {
-        for x in 0..w {
-            let t = (x as f32 / wf + y as f32 / hf) * 0.5;
-            let mut c = [top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t];
-            let (px, py) = (x as f32, y as f32);
-            for (gx, gy, gr, gc) in glows {
-                let d = ((px - gx * wf).powi(2) + (py - gy * hf).powi(2)).sqrt() / (gr * hf);
-                let a = (1.0 - d).clamp(0.0, 1.0);
-                let a = a * a * 0.55;
-                for k in 0..3 {
-                    c[k] += (gc[k] - c[k]) * a;
-                }
-            }
-            for (ox, oy, or, oc) in orbs {
-                let r = or * hf;
-                let (dx, dy) = (px - ox * wf, py - oy * hf);
-                let d = (dx * dx + dy * dy).sqrt() / r;
-                if d < 1.0 + 1.5 / r {
-                    let cover = smooth(1.0 + 1.0 / r, 1.0 - 1.0 / r, d);
-                    let dd = d.min(1.0);
-                    let nz = (1.0 - dd * dd).sqrt();
-                    let diff = ((dx / r) * light.0 + (dy / r) * light.1 + nz * light.2).max(0.0);
-                    let spec = diff.powf(28.0) * 0.45;
-                    for k in 0..3 {
-                        let lit = oc[k] * (0.26 + 0.82 * diff) + 255.0 * spec;
-                        c[k] += (lit.min(255.0) - c[k]) * cover;
-                    }
-                }
-            }
-            rgb.extend(c.map(|v| v.clamp(0.0, 255.0) as u8));
-        }
-    }
-    ColorImage::from_rgb([w, h], &rgb)
 }
