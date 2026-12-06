@@ -16,6 +16,7 @@ mod skins;
 mod skinview;
 mod store;
 mod theme;
+mod updater;
 
 use eframe::egui::{
     self, vec2, Align, Align2, Button, Color32, FontId, Frame, Layout, Margin, Order, Painter, Rect, RichText,
@@ -111,6 +112,8 @@ struct App {
     pack_pick: Option<PackPick>,
     pending: modpack::Pending,
     skins: skins::SkinsUi,
+    update: updater::Shared,
+    update_dismissed: bool,
 }
 
 fn main() -> eframe::Result<()> {
@@ -210,6 +213,9 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply(&cc.egui_ctx);
+        updater::cleanup();
+        let update = updater::new_state();
+        updater::check(update.clone(), cc.egui_ctx.clone());
         let manifest: Shared<Vec<VersionEntry>> = Arc::new(Mutex::new(None));
         {
             let m = manifest.clone();
@@ -255,6 +261,8 @@ impl App {
             pack_pick: None,
             pending: Arc::new(Mutex::new(Vec::new())),
             skins: skins::SkinsUi::new(),
+            update,
+            update_dismissed: false,
         }
     }
 
@@ -1333,5 +1341,6 @@ impl eframe::App for App {
         self.account_window(ctx);
         self.skins.dialog(ctx, &self.account);
         self.downloads_popup(ctx);
+        updater::window(ctx, &self.update, &mut self.update_dismissed);
     }
 }

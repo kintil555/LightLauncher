@@ -24,4 +24,5 @@
 - [ ] Resource packs, shaders, datapacks tabs
 - [ ] Share/export instance, instance icons, sort/search on Home
 - [ ] Download retries, SHA1 verification, parallel downloads
-- [ ] App icon, installer, auto-update
+- [x] Auto-update: startup check on GitHub releases, notification, in-app update + restart (publish by pushing a `vX.Y.Z` tag)
+- [ ] App icon, installer
