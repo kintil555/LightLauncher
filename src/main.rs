@@ -1195,7 +1195,7 @@ impl App {
             return;
         }
         let mut open = true;
-        let (mut sign_out, mut cancel, mut login) = (false, false, false);
+        let (mut sign_out, mut cancel, mut login, mut login_browser) = (false, false, false, false);
         let from_env = store::client_id_from_env();
         let acct = self.account.lock().unwrap().clone();
         let st = self.auth.lock().unwrap().clone();
@@ -1278,9 +1278,15 @@ impl App {
                         if let auth::Auth::Error(e) = &st {
                             ui.label(RichText::new(e.as_str()).color(DANGER));
                         }
-                        if ui.add_enabled(id_ok, egui::Button::new("Sign in with Microsoft")).clicked() {
-                            login = true;
-                        }
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(id_ok, egui::Button::new("Sign in (device code)")).clicked() {
+                                login = true;
+                            }
+                            if ui.add_enabled(id_ok, egui::Button::new("Sign in (browser)")).clicked() {
+                                login_browser = true;
+                            }
+                        });
+                        ui.label(RichText::new("Browser sign-in needs redirect URI http://localhost on the Azure app.").size(11.0).color(MUTED));
                     }
                 }
             });
@@ -1289,6 +1295,9 @@ impl App {
         }
         if cancel {
             *self.auth.lock().unwrap() = auth::Auth::Idle;
+        }
+        if login_browser {
+            auth::start_login_browser(self.client_input.trim().to_string(), self.auth.clone(), self.account.clone(), ctx.clone());
         }
         if login {
             auth::start_login(self.client_input.trim().to_string(), self.auth.clone(), self.account.clone(), ctx.clone());

@@ -26,6 +26,7 @@ Embed like the Modrinth App: `LIGHTLAUNCHER_DEFAULT_CLIENT_ID=<id> cargo build -
 1. Azure Portal -> App registrations -> New registration, account type **Personal Microsoft accounts only**, enable *public client flows*.
 2. Submit the client ID for Mojang approval: https://aka.ms/mce-reviewappid (until approved, login fails with "Invalid app registration").
 3. Put the client ID in the config (see above).
+4. Two sign-in flows share the same client ID: **device code** (enter a code at microsoft.com/link) and **browser** (authorization code + PKCE on a local loopback port). Browser sign-in also needs the redirect URI `http://localhost` under *Mobile and desktop applications* on the Azure app.
 
 ## Discover and modpacks
 - Open **Browse content** inside an instance: search is filtered to its Minecraft version and loader, Install goes straight into it (required dependencies included).

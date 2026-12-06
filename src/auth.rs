@@ -217,3 +217,204 @@ fn flow(cid: &str, state: &AuthState, set: &impl Fn(Auth)) -> Result<Account, St
     let refresh = tok["refresh_token"].as_str().ok_or("no refresh token")?.to_string();
     mc_chain(access, refresh)
 }
+
+// ---------------------------------------------------------------------------------------------
+// Flow 2: browser sign-in (authorization code + PKCE, loopback redirect).
+// Needs the redirect URI `http://localhost` (platform "Mobile and desktop applications") on the
+// same Azure app. Same client ID, same Xbox -> XSTS -> Minecraft chain as the device code flow.
+// ---------------------------------------------------------------------------------------------
+
+fn b64url(b: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
+}
+
+/// (verifier, S256 challenge)
+fn pkce() -> Result<(String, String), String> {
+    use sha2::{Digest, Sha256};
+    let mut raw = [0u8; 48];
+    getrandom::getrandom(&mut raw).map_err(|e| e.to_string())?;
+    let verifier = b64url(&raw);
+    let challenge = b64url(&Sha256::digest(verifier.as_bytes()));
+    Ok((verifier, challenge))
+}
+
+fn pct_encode(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => o.push(b as char),
+            _ => o.push_str(&format!("%{b:02X}")),
+        }
+    }
+    o
+}
+
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut o = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'+' => o.push(b' '),
+            b'%' if i + 2 < b.len() => {
+                match u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                    Ok(v) => {
+                        o.push(v);
+                        i += 2;
+                    }
+                    Err(_) => o.push(b'%'),
+                }
+            }
+            c => o.push(c),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&o).into_owned()
+}
+
+/// Reads `key` from the query of a request line like `GET /?code=x&state=y HTTP/1.1`.
+fn query_param(request_line: &str, key: &str) -> Option<String> {
+    let target = request_line.split_whitespace().nth(1)?;
+    let q = target.split_once('?')?.1;
+    q.split('&').find_map(|kv| {
+        let (k, v) = kv.split_once('=')?;
+        (k == key).then(|| pct_decode(v))
+    })
+}
+
+pub fn start_login_browser(client_id: String, state: AuthState, slot: AccountSlot, ctx: egui::Context) {
+    *state.lock().unwrap() = Auth::Working("Waiting for browser sign-in…".into());
+    std::thread::spawn(move || {
+        let set = |a: Auth| {
+            *state.lock().unwrap() = a;
+            ctx.request_repaint();
+        };
+        match flow_browser(&client_id, &state, &set) {
+            Ok(acc) => {
+                save(&acc);
+                *slot.lock().unwrap() = Some(acc);
+                set(Auth::Idle);
+            }
+            Err(e) => set(Auth::Error(e)),
+        }
+    });
+}
+
+fn flow_browser(cid: &str, state: &AuthState, set: &impl Fn(Auth)) -> Result<Account, String> {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("cannot open local port: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let redirect = format!("http://localhost:{port}");
+    let (verifier, challenge) = pkce()?;
+    let mut st = [0u8; 16];
+    getrandom::getrandom(&mut st).map_err(|e| e.to_string())?;
+    let st = b64url(&st);
+
+    let url = format!(
+        "{BASE}/authorize?client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&prompt=select_account",
+        pct_encode(cid),
+        pct_encode(&redirect),
+        pct_encode(SCOPE),
+        challenge,
+        st
+    );
+    store::open_url(&url);
+
+    let start = now();
+    let request_line = loop {
+        if !matches!(*state.lock().unwrap(), Auth::Working(_)) {
+            return Err("Cancelled".into());
+        }
+        if now() - start > 300 {
+            return Err("Browser sign-in timed out, try again".into());
+        }
+        match listener.accept() {
+            Ok((mut sock, _)) => {
+                let _ = sock.set_nonblocking(false);
+                let _ = sock.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let line = head.lines().next().unwrap_or("").to_string();
+                let has_result = query_param(&line, "code").is_some() || query_param(&line, "error").is_some();
+                let body = if has_result {
+                    "<html><body style=\"font-family:sans-serif\"><h3>LightLauncher</h3>You can close this tab and return to the launcher.</body></html>"
+                } else {
+                    "<html><body></body></html>"
+                };
+                let _ = write!(
+                    sock,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                if has_result {
+                    break line;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+
+    if let Some(err) = query_param(&request_line, "error") {
+        let desc = query_param(&request_line, "error_description").unwrap_or_default();
+        return Err(format!("{err}: {desc}"));
+    }
+    if query_param(&request_line, "state").as_deref() != Some(st.as_str()) {
+        return Err("Sign-in state mismatch, try again".into());
+    }
+    let code = query_param(&request_line, "code").ok_or("no authorization code")?;
+
+    set(Auth::Working("Signing in to Xbox / Minecraft…".into()));
+    let (c, t) = call(ureq::post(&format!("{BASE}/token")).send_form(&[
+        ("client_id", cid),
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", redirect.as_str()),
+        ("code_verifier", verifier.as_str()),
+        ("scope", SCOPE),
+    ]))?;
+    if c != 200 {
+        return Err(t["error_description"].as_str().unwrap_or("token exchange failed").to_string());
+    }
+    let access = t["access_token"].as_str().ok_or("no access token")?;
+    let refresh = t["refresh_token"].as_str().ok_or("no refresh token")?.to_string();
+    mc_chain(access, refresh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_challenge_matches_verifier() {
+        use sha2::{Digest, Sha256};
+        let (v, c) = pkce().unwrap();
+        assert_eq!(c, b64url(&Sha256::digest(v.as_bytes())));
+        assert!(v.len() >= 43 && v.len() <= 128);
+        assert!(!v.contains('=') && !v.contains('+') && !v.contains('/'));
+    }
+
+    #[test]
+    fn pkce_rfc7636_vector() {
+        use sha2::{Digest, Sha256};
+        let v = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(b64url(&Sha256::digest(v.as_bytes())), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+
+    #[test]
+    fn query_parsing() {
+        let l = "GET /?code=M.C5%2Fabc-d_e&state=xyz HTTP/1.1";
+        assert_eq!(query_param(l, "code").as_deref(), Some("M.C5/abc-d_e"));
+        assert_eq!(query_param(l, "state").as_deref(), Some("xyz"));
+        assert_eq!(query_param(l, "error"), None);
+        assert_eq!(query_param("GET /favicon.ico HTTP/1.1", "code"), None);
+        assert_eq!(pct_decode("a%2"), "a%2");
+        assert_eq!(pct_encode("http://localhost:1"), "http%3A%2F%2Flocalhost%3A1");
+    }
+}
