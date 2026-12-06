@@ -203,11 +203,12 @@ fn fmt_num(n: u64) -> String {
 }
 
 fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
-    ui.add(
-        Button::new(RichText::new(text).color(col_on_accent()).size(14.0))
-            .fill(col_accent())
-            .min_size(vec2(0.0, 32.0)),
-    )
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(14.0), col_on_accent());
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, 32.0), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    theme::paint_button(ui.painter(), rect, 12.0, col_accent(), t);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, col_on_accent());
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Soft fade at the bottom edge so the floating dock stays readable over scrolling content.
@@ -277,7 +278,7 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
                 let e = i as f32 * 2.0;
                 p.rect_filled(body.expand(e), CornerRadius::from(14.0 + e), col_accent().gamma_multiply(0.07 * (5 - i) as f32 / 4.0));
             }
-            p.rect_filled(body, CornerRadius::same(14), col_accent());
+            theme::paint_button(p, body, 14.0, col_accent(), t);
         } else if t > 0.0 {
             p.rect_filled(body, CornerRadius::same(14), Color32::from_white_alpha((24.0 * t) as u8));
         }
@@ -296,8 +297,11 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
             p.rect_filled(body.expand(e), CornerRadius::from(16.0 + e), col_accent().gamma_multiply(0.08 * glow * (7 - i) as f32 / 6.0));
         }
     }
-    let (c0, c1) = if active { (col_accent(), col_accent_dim()) } else { (mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3)) };
-    gradient_rrect(p, body, 16.0, c0, c1);
+    if active {
+        theme::paint_button(p, body, 16.0, col_accent(), t);
+    } else {
+        gradient_rrect(p, body, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
+    }
     if t > 0.0 && !active {
         p.rect_stroke(body, CornerRadius::same(16), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)), egui::StrokeKind::Inside);
     }
@@ -317,13 +321,17 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// Pill-shaped tab / filter button.
 fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
-    let (fill, fg) = if selected { (col_accent(), col_on_accent()) } else { (col_card(), TEXT) };
-    ui.add(
-        Button::new(RichText::new(text).color(fg).size(13.0))
-            .fill(fill)
-            .corner_radius(CornerRadius::same(20))
-            .min_size(vec2(0.0, 28.0)),
-    )
+    let fg = if selected { col_on_accent() } else { TEXT };
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(13.0), fg);
+    let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 24.0, 28.0), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    if selected {
+        theme::paint_button(ui.painter(), rect, 14.0, col_accent(), t);
+    } else {
+        ui.painter().rect_filled(rect, CornerRadius::same(14), mix(col_card(), col_card_hover(), t));
+    }
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// Real icon when loaded, else a colored letter tile.

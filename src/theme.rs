@@ -263,7 +263,7 @@ static BACKDROP_READY: AtomicBool = AtomicBool::new(false);
 /// Wallpaper the glass sits on (embedded; replace the file to change it).
 const BACKDROP_BYTES: &[u8] = include_bytes!("../assets/glass_bg.jpg");
 /// The wallpaper is dimmed on load so the light UI text stays readable on and behind the glass (1.0 = unchanged).
-const BACKDROP_DIM: f32 = 0.52;
+const BACKDROP_DIM: f32 = 0.86;
 
 /// Which kind of glass surface to paint.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -448,5 +448,57 @@ pub fn paint_backdrop(ui: &mut egui::Ui) {
         ensure_backdrop(&ui.ctx().clone());
         let r = ui.ctx().content_rect();
         egui_glass::show_backdrop(ui, r);
+    }
+}
+
+// ---------- button look ----------
+
+/// Accent-style button body: gradient with a slightly darker top, a soft highlight along the left side and a thin
+/// bright rim. `hover` (0..1) lifts the brightness.
+pub fn paint_button(p: &Painter, rect: Rect, radius: f32, base: Color32, hover: f32) {
+    use egui::epaint::Vertex;
+    const ROWS: usize = 16;
+    let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let [br, bg, bb, _] = base.to_array();
+    let base = [f32::from(br), f32::from(bg), f32::from(bb)];
+    let color_at = |x: f32, y: f32| -> Color32 {
+        let ty = ((y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+        let tx = ((x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        let dark = 0.26 * (1.0 - ty / 0.65).clamp(0.0, 1.0).powi(2);
+        let lift = 0.07 * ty * ty + 0.07 * hover;
+        let left = 0.30 * (1.0 - tx / 0.4).clamp(0.0, 1.0).powi(2) * (1.0 - 0.5 * ty);
+        let mut out = [0.0f32; 3];
+        for k in 0..3 {
+            let v = base[k] * (1.0 - dark);
+            let v = v + (255.0 - v) * (lift + left).min(0.6);
+            out[k] = v.clamp(0.0, 255.0);
+        }
+        Color32::from_rgb(out[0] as u8, out[1] as u8, out[2] as u8)
+    };
+    let mut m = Mesh::default();
+    for i in 0..=ROWS {
+        let y = rect.top() + rect.height() * i as f32 / ROWS as f32;
+        let d = if y < rect.top() + r {
+            rect.top() + r - y
+        } else if y > rect.bottom() - r {
+            y - (rect.bottom() - r)
+        } else {
+            0.0
+        };
+        let dx = if r > 0.0 { r - (r * r - d * d).max(0.0).sqrt() } else { 0.0 };
+        let (xl, xr) = (rect.left() + dx, rect.right() - dx);
+        m.vertices.push(Vertex { pos: pos2(xl, y), uv: egui::epaint::WHITE_UV, color: color_at(xl, y) });
+        m.vertices.push(Vertex { pos: pos2(xr, y), uv: egui::epaint::WHITE_UV, color: color_at(xr, y) });
+    }
+    for i in 0..ROWS as u32 {
+        let a = i * 2;
+        m.indices.extend_from_slice(&[a, a + 1, a + 3, a, a + 3, a + 2]);
+    }
+    p.add(egui::Shape::mesh(m));
+    p.rect_stroke(rect, CornerRadius::from(r), Stroke::new(1.0, Color32::from_white_alpha(44)), egui::StrokeKind::Inside);
+    // brighter edge along the left side
+    let (y0, y1) = (rect.top() + r, rect.bottom() - r);
+    if y1 > y0 {
+        p.line_segment([pos2(rect.left() + 0.75, y0), pos2(rect.left() + 0.75, y1)], Stroke::new(1.5, Color32::from_white_alpha(110)));
     }
 }
