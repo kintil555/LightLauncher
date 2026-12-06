@@ -701,12 +701,15 @@ impl SettingsUi {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .frame(
                 Frame::window(&ctx.style())
-                    .fill(theme::modal_fill())
+                    .fill(if theme::glass() { egui::Color32::TRANSPARENT } else { col_bg() })
                     .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
                     .rounding(Rounding::same(16.0))
                     .inner_margin(Margin::ZERO),
             )
             .show(ctx, |ui| {
+                if theme::glass() {
+                    ui.painter().add(theme::glass_shape(ctx, ui.max_rect(), 16.0));
+                }
                 Frame::none().inner_margin(Margin::symmetric(20.0, 14.0)).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Settings").size(20.0).strong().color(TEXT));
@@ -829,7 +832,7 @@ impl SettingsUi {
         section(ui, "Appearance", "Pick how the whole launcher looks.", |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                for (g, title, sub) in [(false, "Default", "Flat dark surfaces"), (true, "Frosted glass", "Translucent panels on a soft blurred backdrop")] {
+                for (g, title, sub) in [(false, "Default", "Flat dark surfaces"), (true, "Frosted glass", "Translucent, blurred panels")] {
                     if pref_card(ui, cw, glass == g, g, dock, acc, title, sub) {
                         self.settings.glass = g;
                         changed = true;

@@ -308,16 +308,21 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
 }
 
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let glass = theme::glass();
+    let plate = ui.painter().add(egui::Shape::Noop);
     let out = Frame::none()
-        .fill(col_card())
-        .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
+        .fill(if glass { Color32::TRANSPARENT } else { col_card() })
+        .stroke(if glass { Stroke::NONE } else { Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)) })
         .rounding(Rounding::same(14.0))
         .inner_margin(Margin::same(18.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
         });
-    theme::glass_sheen(ui.painter(), out.response.rect, 14.0);
+    if glass {
+        let shape = theme::glass_shape(ui.ctx(), out.response.rect, 14.0);
+        ui.painter().set(plate, shape);
+    }
     out.inner
 }
 
@@ -1039,10 +1044,15 @@ impl App {
         let (can_back, can_fwd, n) = (self.trail.len() > 1, !self.fwd.is_empty(), self.trail.len());
         let crumbs: Vec<String> = self.trail.iter().map(|(_, l)| ellipsize(l, 24)).collect();
         let wide = ctx.screen_rect().width() > 1000.0;
+        let glass_on = theme::glass();
         egui::TopBottomPanel::top("top")
             .exact_height(60.0)
-            .frame(Frame::none().fill(col_panel()).inner_margin(Margin::symmetric(18.0, 8.0)))
+            .frame(Frame::none().fill(if glass_on { Color32::TRANSPARENT } else { col_panel() }).inner_margin(Margin::symmetric(18.0, 8.0)))
             .show(ctx, |ui| {
+                if glass_on {
+                    let sc = ctx.screen_rect();
+                    ui.painter().add(theme::glass_shape(ctx, Rect::from_min_size(sc.min, vec2(sc.width(), 60.0)), 0.0));
+                }
                 let drag = ui.interact(ui.max_rect(), egui::Id::new("titlebar_drag"), Sense::click_and_drag());
                 if drag.drag_started() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -1168,9 +1178,12 @@ impl App {
             // Variant 1: full-width bar docked to the bottom edge.
             egui::TopBottomPanel::bottom("dock_bar")
                 .exact_height(66.0)
-                .frame(Frame::none().fill(col_panel()))
+                .frame(Frame::none().fill(if theme::glass() { Color32::TRANSPARENT } else { col_panel() }))
                 .show(ctx, |ui| {
                     let bar = ui.max_rect();
+                    if theme::glass() {
+                        ui.painter().add(theme::glass_shape(ctx, bar, 0.0));
+                    }
                     let (cy, acc) = (bar.center().y, col_accent());
                     {
                         let p = ui.painter();
@@ -1186,12 +1199,12 @@ impl App {
                     }
                     let mut x = bar.left() + 28.0;
                     if bar.width() > 980.0 {
-                        let lbl = Rect::from_min_size(egui::pos2(x, cy - 17.0), vec2(94.0, 34.0));
+                        let lbl = Rect::from_min_size(egui::pos2(x, cy - 17.0), vec2(108.0, 34.0));
                         let p = ui.painter();
                         p.rect_filled(lbl, Rounding::same(12.0), col_card());
                         p.rect_stroke(lbl, Rounding::same(12.0), Stroke::new(1.0, col_card_hover()));
                         p.text(lbl.center(), Align2::CENTER_CENTER, "Instance:", FontId::proportional(13.0), TEXT);
-                        x += 94.0 + 8.0;
+                        x += 108.0 + 8.0;
                     }
                     // selector (menu opens upward)
                     let sr = Rect::from_min_size(egui::pos2(x, cy - 19.0), vec2(150.0, 38.0));
