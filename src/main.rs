@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(deprecated)]
 
+mod auth;
 mod launch;
 mod modrinth;
 mod mojang;
@@ -60,6 +61,10 @@ struct App {
     settings_open: bool,
     logs: launch::Logs,
     running: launch::Running,
+    auth: auth::AuthState,
+    account: auth::AccountSlot,
+    account_open: bool,
+    client_input: String,
     query: String,
     hits: Shared<Vec<modrinth::Hit>>,
     discover_started: bool,
@@ -185,6 +190,10 @@ impl App {
             settings_open: false,
             logs: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(Mutex::new(HashMap::new())),
+            auth: Arc::new(Mutex::new(auth::Auth::Idle)),
+            account: Arc::new(Mutex::new(auth::load())),
+            account_open: false,
+            client_input: store::client_id(),
             query: String::new(),
             hits: Arc::new(Mutex::new(None)),
             discover_started: false,
@@ -254,6 +263,13 @@ impl App {
                 ui.horizontal_centered(|ui| {
                     ui.label(RichText::new("LightLauncher").size(22.0).color(ACCENT));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let who = match &*self.account.lock().unwrap() {
+                            Some(a) => format!("Playing as {}", a.name),
+                            None => "Sign in".to_string(),
+                        };
+                        if ui.add(Button::new(who)).on_hover_text("Microsoft account").clicked() {
+                            self.account_open = true;
+                        }
                         let (active, frac) = self.dl_summary();
                         let btn = if active > 0 {
                             Button::new(RichText::new(format!("⬇ {}%", (frac * 100.0) as u32)).color(ON_ACCENT))
@@ -706,6 +722,81 @@ impl App {
         self.settings_open = open;
     }
 
+    fn account_window(&mut self, ctx: &egui::Context) {
+        if !self.account_open {
+            return;
+        }
+        let mut open = true;
+        let (mut sign_out, mut cancel, mut login) = (false, false, false);
+        let acct = self.account.lock().unwrap().clone();
+        let st = self.auth.lock().unwrap().clone();
+        egui::Window::new("Account")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_width(380.0);
+                if let Some(a) = &acct {
+                    ui.label(RichText::new(format!("Playing as {}", a.name)).size(20.0).color(ACCENT));
+                    ui.label(RichText::new(a.uuid.as_str()).size(12.0).color(MUTED));
+                    if ui.button("Sign out").clicked() {
+                        sign_out = true;
+                    }
+                    return;
+                }
+                match &st {
+                    auth::Auth::Code { code, uri } => {
+                        ui.label(format!("Open {uri} and enter this code:"));
+                        ui.label(RichText::new(code.as_str()).size(34.0).color(ACCENT));
+                        ui.horizontal(|ui| {
+                            if ui.button("Copy code").clicked() {
+                                ui.output_mut(|o| o.copied_text = code.clone());
+                            }
+                            if ui.button("Open page").clicked() {
+                                store::open_url(uri);
+                            }
+                            if ui.button("Cancel").clicked() {
+                                cancel = true;
+                            }
+                        });
+                    }
+                    auth::Auth::Working(m) => {
+                        ui.label(RichText::new(m.as_str()).color(MUTED));
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    }
+                    _ => {
+                        if let auth::Auth::Error(e) = &st {
+                            ui.label(RichText::new(e.as_str()).color(DANGER));
+                        }
+                        ui.label("Azure client ID");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.client_input)
+                                .hint_text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.hyperlink_to("Needs an app approved by Mojang", "https://aka.ms/mce-reviewappid");
+                        if accent_button(ui, "Sign in with Microsoft").clicked() && !self.client_input.trim().is_empty() {
+                            login = true;
+                        }
+                    }
+                }
+            });
+        if sign_out {
+            auth::sign_out(&self.account);
+        }
+        if cancel {
+            *self.auth.lock().unwrap() = auth::Auth::Idle;
+        }
+        if login {
+            store::save_client_id(&self.client_input);
+            auth::start_login(self.client_input.trim().to_string(), self.auth.clone(), self.account.clone(), ctx.clone());
+        }
+        self.account_open = open;
+    }
+
     fn downloads_popup(&mut self, ctx: &egui::Context) {
         if !self.show_dl {
             return;
@@ -771,6 +862,7 @@ impl eframe::App for App {
             });
         self.new_window(ctx);
         self.settings_window(ctx);
+        self.account_window(ctx);
         self.downloads_popup(ctx);
     }
 }

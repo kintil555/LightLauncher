@@ -1,3 +1,4 @@
+use crate::auth;
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::store;
 use eframe::egui;
@@ -15,6 +16,7 @@ pub type Running = Arc<Mutex<HashMap<String, Option<Arc<Mutex<Child>>>>>>;
 
 const OFFLINE_UUID: &str = "00000000-0000-0000-0000-000000000000";
 const PLAYER: &str = "Player";
+const OFFLINE: (&str, &str, &str, &str) = (PLAYER, OFFLINE_UUID, "0", "legacy");
 
 fn os_name() -> &'static str {
     if cfg!(windows) {
@@ -310,17 +312,28 @@ fn run(
     // ---- arguments ----
     let sep = if cfg!(windows) { ";" } else { ":" };
     let classpath = cp.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(sep);
+    let (pname, puuid, ptoken, ptype): (String, String, String, String) = match auth::ensure_fresh(&store::client_id()) {
+        Ok(Some(a)) => {
+            log(format!("Playing as {}", a.name));
+            (a.name, a.uuid, a.mc_token, "msa".into())
+        }
+        Ok(None) => (OFFLINE.0.into(), OFFLINE.1.into(), OFFLINE.2.into(), OFFLINE.3.into()),
+        Err(e) => {
+            log(format!("Microsoft session problem ({e}); launching offline"));
+            (OFFLINE.0.into(), OFFLINE.1.into(), OFFLINE.2.into(), OFFLINE.3.into())
+        }
+    };
     let mut map: HashMap<&str, String> = HashMap::new();
-    map.insert("auth_player_name", PLAYER.into());
+    map.insert("auth_player_name", pname);
     map.insert("version_name", entry.id.clone());
     map.insert("game_directory", game_dir.display().to_string());
     map.insert("assets_root", assets_root.display().to_string());
     map.insert("assets_index_name", ai_id.clone());
-    map.insert("auth_uuid", OFFLINE_UUID.into());
-    map.insert("auth_access_token", "0".into());
+    map.insert("auth_uuid", puuid);
+    map.insert("auth_access_token", ptoken);
     map.insert("clientid", "".into());
     map.insert("auth_xuid", "".into());
-    map.insert("user_type", "legacy".into());
+    map.insert("user_type", ptype);
     map.insert("version_type", v["type"].as_str().unwrap_or("release").into());
     map.insert("natives_directory", natives_dir.display().to_string());
     map.insert("launcher_name", "LightLauncher".into());

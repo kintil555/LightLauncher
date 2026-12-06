@@ -94,3 +94,25 @@ pub fn open_folder(p: &Path) {
     };
     let _ = std::process::Command::new(cmd).arg(p).spawn();
 }
+
+pub fn client_id() -> String {
+    if let Ok(v) = std::env::var("LIGHTLAUNCHER_CLIENT_ID") {
+        return v.trim().to_string();
+    }
+    std::fs::read_to_string(root().join("client_id.txt")).map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+pub fn save_client_id(id: &str) {
+    let _ = std::fs::create_dir_all(root());
+    let _ = std::fs::write(root().join("client_id.txt"), id.trim());
+}
+
+pub fn open_url(url: &str) {
+    let _ = if cfg!(target_os = "windows") {
+        std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+}

@@ -8,7 +8,7 @@ description = "Modern Minecraft Java launcher written in Rust"
 eframe = "0.29"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = "2"
+ureq = { version = "2", features = ["json"] }
 dirs = "5"
 rfd = "0.15"
 zip = { version = "2", default-features = false, features = ["deflate"] }
