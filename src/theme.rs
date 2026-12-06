@@ -54,7 +54,7 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     v.widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
-    v.widgets.active.fg_stroke = Stroke::new(1.0, ON_ACCENT);
+    v.widgets.active.fg_stroke = Stroke::new(1.0, Color32::WHITE); // also drives RichText::strong()
     v.widgets.noninteractive.bg_fill = PANEL;
     v.widgets.inactive.bg_fill = CARD;
     v.widgets.inactive.weak_bg_fill = CARD;

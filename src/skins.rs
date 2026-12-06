@@ -404,7 +404,7 @@ impl SkinsUi {
         });
         ui.horizontal_top(|ui| {
             self.left_panel(ui, ctx, account, signed);
-            ui.add_space(8.0);
+            ui.add_space(36.0);
             self.grid(ui, ctx);
         });
     }
@@ -555,8 +555,9 @@ impl SkinsUi {
         let title = if d.editing.is_some() { "Edit skin" } else { "Adding a skin" };
         let cape_tex = self.cape_for(&d.cape);
         let owned: Vec<(String, String)> = self.capes.iter().map(|c| (c.id.clone(), c.alias.clone())).collect();
-        egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).open(&mut open).show(ctx, |ui| {
+        egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).frame(egui::Frame::window(&ctx.style()).inner_margin(egui::Margin::same(22.0))).open(&mut open).show(ctx, |ui| {
             ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 22.0;
                 let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 300.0), Sense::drag());
                 gradient_rrect(ui.painter(), rect, 14.0, Color32::from_rgb(34, 48, 66), Color32::from_rgb(15, 20, 27));
                 match &d.tex {
