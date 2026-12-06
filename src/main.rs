@@ -171,7 +171,7 @@ fn draw_tile(p: &Painter, rect: Rect, name: &str) {
     let t = tile_color(name);
     gradient_rrect(p, rect, rect.width() * 0.2, t, mix(t, Color32::BLACK, 0.28));
     let ch = name.chars().next().unwrap_or('?').to_uppercase().to_string();
-    p.text(rect.center(), Align2::CENTER_CENTER, ch, FontId::proportional(rect.width() * 0.5), ON_ACCENT);
+    p.text(rect.center(), Align2::CENTER_CENTER, ch, FontId::proportional(rect.width() * 0.5), col_on_accent());
 }
 
 fn ellipsize(s: &str, max: usize) -> String {
@@ -203,8 +203,8 @@ fn fmt_num(n: u64) -> String {
 
 fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
     ui.add(
-        Button::new(RichText::new(text).color(ON_ACCENT).size(14.0))
-            .fill(ACCENT)
+        Button::new(RichText::new(text).color(col_on_accent()).size(14.0))
+            .fill(col_accent())
             .min_size(vec2(0.0, 32.0)),
     )
 }
@@ -215,7 +215,7 @@ fn bottom_fade(ctx: &egui::Context) {
     let r = Rect::from_min_max(egui::pos2(sc.left(), sc.bottom() - 120.0), sc.max);
     let p = ctx.layer_painter(egui::LayerId::new(Order::Middle, egui::Id::new("dock_fade")));
     let mut m = egui::epaint::Mesh::default();
-    let (top, bot) = (BG.gamma_multiply(0.0), BG.gamma_multiply(0.92));
+    let (top, bot) = (col_bg().gamma_multiply(0.0), col_bg().gamma_multiply(0.92));
     for (pos, c) in [(r.left_top(), top), (r.right_top(), top), (r.right_bottom(), bot), (r.left_bottom(), bot)] {
         m.colored_vertex(pos, c);
     }
@@ -228,9 +228,9 @@ fn circ_btn(ui: &mut Ui, icon: &str, enabled: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
     let hov = enabled && resp.hovered();
     let p = ui.painter();
-    p.circle_filled(rect.center(), 15.0, if hov { CARD_HOVER } else { CARD });
-    p.circle_stroke(rect.center(), 15.0, Stroke::new(1.0, CARD_HOVER));
-    p.text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if enabled { TEXT } else { mix(MUTED, BG, 0.55) });
+    p.circle_filled(rect.center(), 15.0, if hov { col_card_hover() } else { col_card() });
+    p.circle_stroke(rect.center(), 15.0, Stroke::new(1.0, col_card_hover()));
+    p.text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if enabled { TEXT } else { mix(MUTED, col_bg(), 0.55) });
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
@@ -243,7 +243,7 @@ fn win_btn(ui: &mut Ui, kind: u8) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 36.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect_filled(rect, Rounding::same(8.0), if kind == 2 { DANGER } else { CARD_HOVER });
+        p.rect_filled(rect, Rounding::same(8.0), if kind == 2 { DANGER } else { col_card_hover() });
     }
     let c = rect.center();
     let st = Stroke::new(1.5, TEXT);
@@ -267,21 +267,40 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
     let size = rect.size();
     let resp = ui.allocate_rect(rect, Sense::click());
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    if theme::dock_variant() == 1 {
+        // Variant 1: flat buttons inside the capsule; active = tinted pill + accent label + dot.
+        let body = Rect::from_center_size(rect.center(), size - vec2(8.0, 6.0));
+        let p = ui.painter();
+        if active {
+            p.rect_filled(body, Rounding::same(18.0), col_accent().gamma_multiply(0.22));
+            p.rect_stroke(body, Rounding::same(18.0), Stroke::new(1.0, col_accent().gamma_multiply(0.55)));
+        } else if t > 0.0 {
+            p.rect_filled(body, Rounding::same(18.0), Color32::from_white_alpha((26.0 * t) as u8));
+        }
+        let fg = if active { col_accent() } else { mix(MUTED, TEXT, 0.35 + 0.65 * t) };
+        let c = body.center();
+        p.text(egui::pos2(c.x, c.y - 9.0), Align2::CENTER_CENTER, icon, FontId::proportional(24.0), fg);
+        p.text(egui::pos2(c.x, c.y + 17.0), Align2::CENTER_CENTER, label, FontId::proportional(if size.x > 125.0 { 13.0 } else { 11.0 }), fg);
+        if active {
+            p.circle_filled(egui::pos2(c.x, body.bottom() - 3.5), 2.0, col_accent());
+        }
+        return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    }
     let body = Rect::from_center_size(rect.center(), (size - vec2(12.0, 8.0)) * (1.0 + 0.12 * t));
     let p = ui.painter();
     let glow = if active { t.max(0.55) } else { t };
     if glow > 0.0 {
         for i in 1..=6 {
             let e = i as f32 * 2.0;
-            p.rect_filled(body.expand(e), Rounding::same(16.0 + e), ACCENT.gamma_multiply(0.08 * glow * (7 - i) as f32 / 6.0));
+            p.rect_filled(body.expand(e), Rounding::same(16.0 + e), col_accent().gamma_multiply(0.08 * glow * (7 - i) as f32 / 6.0));
         }
     }
-    let (c0, c1) = if active { (ACCENT, ACCENT_DIM) } else { (mix(CARD, CARD_HOVER, 0.4 + 0.6 * t), mix(CARD, BG, 0.3)) };
+    let (c0, c1) = if active { (col_accent(), col_accent_dim()) } else { (mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3)) };
     gradient_rrect(p, body, 16.0, c0, c1);
     if t > 0.0 && !active {
-        p.rect_stroke(body, Rounding::same(16.0), Stroke::new(1.0, ACCENT.gamma_multiply(0.6 * t)));
+        p.rect_stroke(body, Rounding::same(16.0), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)));
     }
-    let fg = if active { ON_ACCENT } else { TEXT };
+    let fg = if active { col_on_accent() } else { TEXT };
     let c = body.center();
     p.text(egui::pos2(c.x, c.y - body.height() * 0.13), Align2::CENTER_CENTER, icon, FontId::proportional(body.height() * 0.42), fg);
     p.text(egui::pos2(c.x, body.bottom() - body.height() * 0.2), Align2::CENTER_CENTER, label, FontId::proportional(if size.x > 125.0 { 13.0 } else { 11.0 }), fg);
@@ -289,21 +308,22 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
 }
 
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    Frame::none()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
+    let out = Frame::none()
+        .fill(col_card())
+        .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
         .rounding(Rounding::same(14.0))
         .inner_margin(Margin::same(18.0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
-        })
-        .inner
+        });
+    theme::glass_sheen(ui.painter(), out.response.rect, 14.0);
+    out.inner
 }
 
 /// Pill-shaped tab / filter button.
 fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
-    let (fill, fg) = if selected { (ACCENT, ON_ACCENT) } else { (CARD, TEXT) };
+    let (fill, fg) = if selected { (col_accent(), col_on_accent()) } else { (col_card(), TEXT) };
     ui.add(
         Button::new(RichText::new(text).color(fg).size(13.0))
             .fill(fill)
@@ -339,7 +359,7 @@ fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth:
             ui.allocate_ui_with_layout(vec2(text_w, icon), Layout::top_down(Align::LEFT), |ui| {
                 ui.set_width(text_w);
                 let cols = (text_w / 8.0) as usize;
-                let t = ui.add(egui::Label::new(RichText::new(ellipsize(&h.title, cols)).size(16.0).color(ACCENT)).sense(Sense::click()));
+                let t = ui.add(egui::Label::new(RichText::new(ellipsize(&h.title, cols)).size(16.0).color(col_accent())).sense(Sense::click()));
                 if t.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("View description").clicked() {
                     clicked = 2;
                 }
@@ -358,7 +378,7 @@ fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth:
             });
             ui.vertical(|ui| {
                 ui.add_space((icon - 32.0) / 2.0);
-                let b = Button::new(RichText::new(label).color(ON_ACCENT).size(14.0)).fill(ACCENT);
+                let b = Button::new(RichText::new(label).color(col_on_accent()).size(14.0)).fill(col_accent());
                 if ui.add_sized(vec2(btn_w, 32.0), b).clicked() {
                     clicked = 1;
                 }
@@ -426,8 +446,8 @@ fn content_row(
     let desc = meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default();
     let mut act = 0u8;
     Frame::none()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
+        .fill(col_card())
+        .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
         .rounding(Rounding::same(12.0))
         .inner_margin(Margin::symmetric(14.0, 10.0))
         .show(ui, |ui| {
@@ -466,7 +486,7 @@ fn content_row(
 
 fn side_card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     card(ui, |ui| {
-        ui.label(RichText::new(title).size(15.0).color(ACCENT));
+        ui.label(RichText::new(title).size(15.0).color(col_accent()));
         add(ui);
     });
 }
@@ -497,7 +517,7 @@ fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
             ui.horizontal(|ui| {
                 for i in r {
                     Frame::none()
-                        .fill(CARD_HOVER)
+                        .fill(col_card_hover())
                         .rounding(Rounding::same(20.0))
                         .inner_margin(Margin::symmetric(9.0, 3.0))
                         .show(ui, |ui| {
@@ -516,6 +536,7 @@ fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        appsettings::load_prefs();
         theme::apply(&cc.egui_ctx);
         updater::cleanup();
         let update = updater::new_state();
@@ -842,7 +863,7 @@ impl App {
                 if !local {
                     ui.vertical(|ui| {
                         ui.add_space(18.0);
-                        let b = Button::new(RichText::new("⬇ Install").color(ON_ACCENT).size(14.0)).fill(ACCENT);
+                        let b = Button::new(RichText::new("⬇ Install").color(col_on_accent()).size(14.0)).fill(col_accent());
                         if ui.add_sized(vec2(btn_w, 34.0), b).clicked() {
                             install = true;
                         }
@@ -867,7 +888,7 @@ impl App {
                         ui.allocate_ui_with_layout(vec2(main_w, 0.0), Layout::top_down(Align::LEFT), |ui| {
                             ui.set_width(main_w);
                             card(ui, |ui| {
-                                ui.label(RichText::new("Description").size(18.0).color(ACCENT));
+                                ui.label(RichText::new("Description").size(18.0).color(col_accent()));
                                 ui.separator();
                                 if info.body.trim().is_empty() {
                                     ui.label(RichText::new("No description.").color(MUTED));
@@ -1020,7 +1041,7 @@ impl App {
         let wide = ctx.screen_rect().width() > 1000.0;
         egui::TopBottomPanel::top("top")
             .exact_height(60.0)
-            .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(18.0, 8.0)))
+            .frame(Frame::none().fill(col_panel()).inner_margin(Margin::symmetric(18.0, 8.0)))
             .show(ctx, |ui| {
                 let drag = ui.interact(ui.max_rect(), egui::Id::new("titlebar_drag"), Sense::click_and_drag());
                 if drag.drag_started() {
@@ -1032,8 +1053,8 @@ impl App {
                 }
                 ui.horizontal_centered(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                    gradient_rrect(ui.painter(), r, 9.0, ACCENT, ACCENT_DIM);
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, "L", FontId::proportional(20.0), ON_ACCENT);
+                    gradient_rrect(ui.painter(), r, 9.0, col_accent(), col_accent_dim());
+                    ui.painter().text(r.center(), Align2::CENTER_CENTER, "L", FontId::proportional(20.0), col_on_accent());
                     if wide {
                         ui.label(RichText::new("LightLauncher").size(20.0).strong().color(TEXT));
                     }
@@ -1080,8 +1101,8 @@ impl App {
                         }
                         let (active, frac) = self.dl_summary();
                         let btn = if active > 0 {
-                            Button::new(RichText::new(format!("⬇ {}%", (frac * 100.0) as u32)).color(ON_ACCENT))
-                                .fill(ACCENT)
+                            Button::new(RichText::new(format!("⬇ {}%", (frac * 100.0) as u32)).color(col_on_accent()))
+                                .fill(col_accent())
                                 .min_size(vec2(44.0, 36.0))
                         } else {
                             Button::new("⬇").min_size(vec2(44.0, 36.0))
@@ -1090,17 +1111,17 @@ impl App {
                             self.show_dl = !self.show_dl;
                         }
                         Frame::none()
-                            .fill(CARD)
-                            .stroke(Stroke::new(1.0, CARD_HOVER))
+                            .fill(col_card())
+                            .stroke(Stroke::new(1.0, col_card_hover()))
                             .rounding(Rounding::same(18.0))
                             .inner_margin(Margin::symmetric(14.0, 8.0))
                             .show(ui, |ui| {
                                 let n = self.running.lock().unwrap().len();
                                 ui.horizontal(|ui| {
                                     let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                                    ui.painter().circle_filled(r.center(), 4.0, if n > 0 { ACCENT } else { MUTED });
+                                    ui.painter().circle_filled(r.center(), 4.0, if n > 0 { col_accent() } else { MUTED });
                                     let t = if n == 0 { "No instances running".to_string() } else { format!("{n} running") };
-                                    ui.label(RichText::new(t).color(if n > 0 { ACCENT } else { MUTED }).size(14.0));
+                                    ui.label(RichText::new(t).color(if n > 0 { col_accent() } else { MUTED }).size(14.0));
                                 });
                             });
                     });
@@ -1148,12 +1169,31 @@ impl App {
             .fixed_pos(egui::pos2(sc.center().x - 371.0, sc.bottom() - 62.0 - 44.0))
             .show(ctx, |ui| {
                 let c = egui::pos2(sc.center().x, sc.bottom() - 62.0);
-                let home = Rect::from_center_size(c, vec2(130.0, 88.0));
+                let v1 = theme::dock_variant() == 1;
+                let (hh, bh) = if v1 { (68.0, 64.0) } else { (88.0, 66.0) };
+                let home = Rect::from_center_size(c, vec2(130.0, hh));
                 let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 28.0, c.y), vec2(56.0, 52.0));
                 let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 52.0));
-                let disc = Rect::from_center_size(egui::pos2(home.right() + 12.0 + 60.0, c.y), vec2(120.0, 66.0));
-                let inst = Rect::from_center_size(egui::pos2(disc.right() + 6.0 + 60.0, c.y), vec2(120.0, 66.0));
+                let disc = Rect::from_center_size(egui::pos2(home.right() + 12.0 + 60.0, c.y), vec2(120.0, bh));
+                let inst = Rect::from_center_size(egui::pos2(disc.right() + 6.0 + 60.0, c.y), vec2(120.0, bh));
                 sel_rect = sr;
+                if v1 {
+                    // one rounded capsule behind the whole cluster
+                    let cap = Rect::from_min_max(egui::pos2(sr.left() - 14.0, c.y - 42.0), egui::pos2(inst.right() + 14.0, c.y + 42.0));
+                    let p = ui.painter();
+                    for i in 1..=5 {
+                        let e = i as f32 * 3.0;
+                        p.rect_filled(cap.expand(e).translate(vec2(0.0, 4.0)), Rounding::same(42.0 + e), Color32::from_black_alpha(14 - i as u8 * 2));
+                    }
+                    if theme::glass() {
+                        gradient_rrect(p, cap, 42.0, Color32::from_white_alpha(46), Color32::from_white_alpha(18));
+                        p.rect_stroke(cap, Rounding::same(42.0), Stroke::new(1.0, Color32::from_white_alpha(70)));
+                    } else {
+                        p.rect_filled(cap, Rounding::same(42.0), col_panel());
+                        p.rect_stroke(cap, Rounding::same(42.0), Stroke::new(1.0, col_card_hover()));
+                    }
+                    theme::glass_sheen(p, cap, 42.0);
+                }
                 for (icon, label, active, v, rect) in [
                     ("🔍", "Discover", acts[0], View::Discover, disc),
                     ("🏠", "Home", acts[1], View::Home, home),
@@ -1167,8 +1207,13 @@ impl App {
                 let resp = ui.allocate_rect(sr, Sense::click());
                 let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
                 let p = ui.painter();
-                gradient_rrect(p, sr, 16.0, mix(CARD, CARD_HOVER, 0.4 + 0.6 * t), mix(CARD, BG, 0.3));
-                p.rect_stroke(sr, Rounding::same(16.0), Stroke::new(1.0, ACCENT.gamma_multiply(0.6 * t)));
+                if v1 {
+                    p.rect_filled(sr, Rounding::same(18.0), Color32::from_black_alpha(if theme::glass() { 55 } else { 70 }));
+                    p.rect_stroke(sr, Rounding::same(18.0), Stroke::new(1.0, mix(col_card_hover(), col_accent(), 0.6 * t)));
+                } else {
+                    gradient_rrect(p, sr, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
+                    p.rect_stroke(sr, Rounding::same(16.0), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)));
+                }
                 p.text(sr.left_top() + vec2(16.0, 15.0), Align2::LEFT_CENTER, "INSTANCE", FontId::proportional(10.0), MUTED);
                 p.text(sr.left_top() + vec2(16.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
                 let ac = sr.right_center() - vec2(20.0, 0.0);
@@ -1180,13 +1225,13 @@ impl App {
                 let bt = ui.ctx().animate_bool_with_time(bresp.id, bresp.hovered(), 0.12);
                 let bb = Rect::from_center_size(br.center(), br.size() * (1.0 + 0.1 * bt));
                 let p = ui.painter();
-                let col = if is_running { DANGER } else { ACCENT };
+                let col = if is_running { DANGER } else { col_accent() };
                 for i in 1..=5 {
                     let e = i as f32 * 2.0;
                     p.rect_filled(bb.expand(e), Rounding::same(16.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
                 }
-                gradient_rrect(p, bb, 16.0, if sel_id.is_some() { col } else { CARD_HOVER }, if sel_id.is_some() { mix(col, Color32::BLACK, 0.2) } else { CARD });
-                p.text(bb.center(), Align2::CENTER_CENTER, if is_running { "⏹" } else { "▶" }, FontId::proportional(24.0), if is_running { Color32::WHITE } else { ON_ACCENT });
+                gradient_rrect(p, bb, 16.0, if sel_id.is_some() { col } else { col_card_hover() }, if sel_id.is_some() { mix(col, Color32::BLACK, 0.2) } else { col_card() });
+                p.text(bb.center(), Align2::CENTER_CENTER, if is_running { "⏹" } else { "▶" }, FontId::proportional(24.0), if is_running { Color32::WHITE } else { col_on_accent() });
                 if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if is_running { "Stop" } else { "Start" }).clicked() && sel_id.is_some() {
                     if is_running {
                         stop = true;
@@ -1300,8 +1345,8 @@ impl App {
                     let rr = Rounding::same(14.0);
                     let hov = resp.hovered();
                     let t = tile_color(&inst.name);
-                    gradient_rrect(ui.painter(), rect, 14.0, mix(CARD, t, if hov { 0.30 } else { 0.17 }), mix(CARD, Color32::BLACK, 0.25));
-                    ui.painter().rect_stroke(rect, rr, Stroke::new(1.0, if hov { ACCENT_DIM } else { CARD_HOVER }));
+                    gradient_rrect(ui.painter(), rect, 14.0, mix(col_card(), t, if hov { 0.30 } else { 0.17 }), mix(col_card(), Color32::BLACK, 0.25));
+                    ui.painter().rect_stroke(rect, rr, Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }));
                     let p = ui.painter();
                     draw_tile(p, Rect::from_min_size(rect.min + vec2(20.0, 20.0), vec2(64.0, 64.0)), &inst.name);
                     p.text(
@@ -1525,7 +1570,7 @@ impl App {
         if let Some(t) = &target {
             ui.horizontal(|ui| {
                 let l = if t.loader == "vanilla" { "Vanilla".to_string() } else { loader::label(&t.loader).to_string() };
-                ui.label(RichText::new(format!("Installing into {}  •  {l} {}", t.name, t.version)).color(ACCENT));
+                ui.label(RichText::new(format!("Installing into {}  •  {l} {}", t.name, t.version)).color(col_accent()));
                 if ui.small_button("✖ Any instance").clicked() {
                     clear = true;
                 }
@@ -1707,7 +1752,7 @@ impl App {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_width(380.0);
-                ui.label(RichText::new(pick.title.as_str()).size(18.0).color(ACCENT));
+                ui.label(RichText::new(pick.title.as_str()).size(18.0).color(col_accent()));
                 ui.label(RichText::new("Choose where this goes.").color(MUTED));
                 let cur = &self.instances[pick.sel];
                 egui::ComboBox::from_label("Instance")
@@ -1982,7 +2027,7 @@ impl App {
                 ui.set_width(380.0);
                 ui.separator();
                 if let Some(a) = &acct {
-                    ui.label(RichText::new(format!("Playing as {}", a.name)).size(20.0).color(ACCENT));
+                    ui.label(RichText::new(format!("Playing as {}", a.name)).size(20.0).color(col_accent()));
                     ui.label(RichText::new(a.uuid.as_str()).size(12.0).color(MUTED));
                     if ui.button("Sign out").clicked() {
                         sign_out = true;
@@ -1992,7 +2037,7 @@ impl App {
                 match &st {
                     auth::Auth::Code { code, uri } => {
                         ui.label(format!("Open {uri} and enter this code:"));
-                        ui.label(RichText::new(code.as_str()).size(34.0).color(ACCENT));
+                        ui.label(RichText::new(code.as_str()).size(34.0).color(col_accent()));
                         ui.horizontal(|ui| {
                             if ui.button("Copy code").clicked() {
                                 ui.output_mut(|o| o.copied_text = code.clone());
@@ -2042,15 +2087,15 @@ impl App {
             .anchor(Align2::RIGHT_TOP, [-16.0, 60.0])
             .show(ctx, |ui| {
                 Frame::none()
-                    .fill(PANEL)
-                    .stroke(Stroke::new(1.0, CARD_HOVER))
+                    .fill(col_panel())
+                    .stroke(Stroke::new(1.0, col_card_hover()))
                     .rounding(Rounding::same(14.0))
                     .inner_margin(Margin::same(14.0))
                     .show(ui, |ui| {
                         ui.set_width(340.0);
                         let mut g = self.downloads.lock().unwrap();
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Downloads").size(18.0).color(ACCENT));
+                            ui.label(RichText::new("Downloads").size(18.0).color(col_accent()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui.small_button("Clear finished").clicked() {
                                     g.retain(|d| d.status == Status::Running);
@@ -2069,11 +2114,11 @@ impl App {
                             } else {
                                 0.0
                             };
-                            ui.add(egui::ProgressBar::new(frac).fill(ACCENT).desired_width(ui.available_width()));
+                            ui.add(egui::ProgressBar::new(frac).fill(col_accent()).desired_width(ui.available_width()));
                             let (txt, col) = match &d.status {
                                 Status::Running if d.count => (format!("{} / {} files", d.done, d.total), MUTED),
                                 Status::Running => (format!("{} / {}", fmt_bytes(d.done), fmt_bytes(d.total)), MUTED),
-                                Status::Done => ("Done".to_string(), ACCENT),
+                                Status::Done => ("Done".to_string(), col_accent()),
                                 Status::Failed(e) => (format!("Failed: {e}"), DANGER),
                             };
                             ui.label(RichText::new(txt).size(13.0).color(col));
@@ -2102,11 +2147,12 @@ impl eframe::App for App {
         } else {
             None
         };
+        theme::paint_backdrop(ctx);
         self.sync_trail();
         self.top_bar(ctx);
         self.dock(ctx);
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(BG).inner_margin(Margin::symmetric(32.0, 26.0)))
+            .frame(Frame::none().fill(theme::surface()).inner_margin(Margin::symmetric(32.0, 26.0)))
             .show(ctx, |ui| match self.view.clone() {
                 View::Home => self.home(ui, ctx),
                 View::Discover => self.discover(ui, ctx),
@@ -2115,7 +2161,7 @@ impl eframe::App for App {
                 View::Project => self.project_page(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
-        if !matches!(self.view, View::Home | View::Skins) {
+        if !theme::glass() && !matches!(self.view, View::Home | View::Skins) {
             bottom_fade(ctx);
         }
         self.new_window(ctx);

@@ -423,7 +423,7 @@ impl SkinsUi {
             Some(tex) => skinview::draw_head(&ui.painter_at(r.expand(24.0)), r, self.hy, self.hp, &tex, t),
             None => {
                 let b = r.shrink(size * 0.14);
-                gradient_rrect(ui.painter(), b, 22.0, mix(CARD_HOVER, Color32::BLACK, 0.5 * t), mix(CARD, Color32::BLACK, 0.5 * t));
+                gradient_rrect(ui.painter(), b, 22.0, mix(col_card_hover(), Color32::BLACK, 0.5 * t), mix(col_card(), Color32::BLACK, 0.5 * t));
                 ui.painter().text(b.center(), Align2::CENTER_CENTER, "?", FontId::proportional(size * 0.27), mix(MUTED, Color32::BLACK, 0.5 * t));
             }
         }
@@ -446,7 +446,7 @@ impl SkinsUi {
         ui.horizontal(|ui| {
             ui.add_space(pad);
             ui.heading("Skins");
-            ui.label(RichText::new(" Beta ").small().color(ON_ACCENT).background_color(ACCENT_DIM));
+            ui.label(RichText::new(" Beta ").small().color(col_on_accent()).background_color(col_accent_dim()));
         });
         // keep the page above the floating dock
         let h = (ui.available_height() - 100.0).max(200.0);
@@ -464,7 +464,7 @@ impl SkinsUi {
             ui.label(RichText::new("Preview").size(18.0).strong());
             let (rect, resp) = ui.allocate_exact_size(vec2(280.0, (avail_h - 190.0).clamp(150.0, 380.0)), Sense::drag());
             gradient_rrect(ui.painter(), rect, 16.0, Color32::from_rgb(34, 48, 66), Color32::from_rgb(15, 20, 27));
-            ui.painter().rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0, CARD_HOVER));
+            ui.painter().rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0, col_card_hover()));
             let sel = self.selected();
             let skin = sel.as_ref().and_then(|e| self.tex_for(ctx, &e.id));
             match (&sel, &skin) {
@@ -497,7 +497,7 @@ impl SkinsUi {
                 }
                 let can_apply = signed && !self.busy && sel.is_some();
                 let label = if self.busy { "Applying…" } else { "Apply to account" };
-                if ui.add_enabled(can_apply, Button::new(RichText::new(label).color(ON_ACCENT)).fill(ACCENT)).clicked() {
+                if ui.add_enabled(can_apply, Button::new(RichText::new(label).color(col_on_accent())).fill(col_accent())).clicked() {
                     self.apply(ctx, account);
                 }
                 if self.acct_skin.is_some() && ui.button("Import current skin").clicked() {
@@ -509,7 +509,7 @@ impl SkinsUi {
                 ui.label(RichText::new("Sign in to apply skins and use capes.").small().color(MUTED));
             }
             if let Some((ok, m)) = &self.msg {
-                ui.label(RichText::new(m).small().color(if *ok { ACCENT } else { DANGER }));
+                ui.label(RichText::new(m).small().color(if *ok { col_accent() } else { DANGER }));
             }
         });
     }
@@ -528,9 +528,9 @@ impl SkinsUi {
                     ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
                     let (rect, resp) = ui.allocate_exact_size(vec2(cw, ch), Sense::click());
                     let hov = resp.hovered();
-                    gradient_rrect(ui.painter(), rect, 14.0, mix(CARD, ACCENT_DIM, if hov { 0.3 } else { 0.14 }), mix(CARD, Color32::BLACK, 0.3));
-                    ui.painter().rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.0, if hov { ACCENT_DIM } else { CARD_HOVER }));
-                    ui.painter().text(rect.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, "+", FontId::proportional(40.0), ACCENT);
+                    gradient_rrect(ui.painter(), rect, 14.0, mix(col_card(), col_accent_dim(), if hov { 0.3 } else { 0.14 }), mix(col_card(), Color32::BLACK, 0.3));
+                    ui.painter().rect_stroke(rect, Rounding::same(14.0), Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }));
+                    ui.painter().text(rect.center() - vec2(0.0, 12.0), Align2::CENTER_CENTER, "+", FontId::proportional(40.0), col_accent());
                     ui.painter().text(rect.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Add a skin", FontId::proportional(15.0), TEXT);
                     if resp.clicked() {
                         add = true;
@@ -544,13 +544,13 @@ impl SkinsUi {
                             ui.painter(),
                             rect,
                             14.0,
-                            mix(CARD, t, if hov || sel { 0.36 } else { 0.22 }),
-                            mix(CARD, Color32::BLACK, 0.3),
+                            mix(col_card(), t, if hov || sel { 0.36 } else { 0.22 }),
+                            mix(col_card(), Color32::BLACK, 0.3),
                         );
                         ui.painter().rect_stroke(
                             rect,
                             Rounding::same(14.0),
-                            Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { ACCENT } else { CARD_HOVER }),
+                            Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }),
                         );
                         let prev = Rect::from_min_max(rect.min + vec2(10.0, 12.0), pos2(rect.max.x - 10.0, rect.max.y - 38.0));
                         if let Some(tx) = self.tex_for(ctx, &e.id) {
@@ -567,7 +567,7 @@ impl SkinsUi {
                         if hov || sel {
                             let pr = Rect::from_min_size(pos2(rect.max.x - 34.0, rect.min.y + 8.0), vec2(26.0, 26.0));
                             let pr_resp = ui.interact(pr, ui.id().with(("skin-edit", &e.id)), Sense::click());
-                            ui.painter().rect_filled(pr, Rounding::same(8.0), if pr_resp.hovered() { CARD_HOVER } else { Color32::from_black_alpha(110) });
+                            ui.painter().rect_filled(pr, Rounding::same(8.0), if pr_resp.hovered() { col_card_hover() } else { Color32::from_black_alpha(110) });
                             ui.painter().text(pr.center(), Align2::CENTER_CENTER, "✏", FontId::proportional(14.0), TEXT);
                             if pr_resp.clicked() {
                                 edit = Some(e.id.clone());
@@ -660,8 +660,8 @@ impl SkinsUi {
                         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                         let (r, resp) = ui.allocate_exact_size(vec2(56.0, 80.0), Sense::click());
                         let sel = d.cape.is_none();
-                        gradient_rrect(ui.painter(), r, 10.0, mix(CARD, ACCENT_DIM, if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(CARD, Color32::BLACK, 0.3));
-                        ui.painter().rect_stroke(r, Rounding::same(10.0), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { ACCENT } else { CARD_HOVER }));
+                        gradient_rrect(ui.painter(), r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
+                        ui.painter().rect_stroke(r, Rounding::same(10.0), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }));
                         ui.painter().text(r.center(), Align2::CENTER_CENTER, "No\ncape", FontId::proportional(13.0), MUTED);
                         if resp.clicked() {
                             d.cape = None;
@@ -670,9 +670,9 @@ impl SkinsUi {
                             let Some(tx) = self.cape_tex.get(id) else { continue };
                             let (r, resp) = ui.allocate_exact_size(vec2(56.0, 80.0), Sense::click());
                             let sel = d.cape.as_deref() == Some(id.as_str());
-                            gradient_rrect(ui.painter(), r, 10.0, mix(CARD, ACCENT_DIM, if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(CARD, Color32::BLACK, 0.3));
+                            gradient_rrect(ui.painter(), r, 10.0, mix(col_card(), col_accent_dim(), if resp.hovered() || sel { 0.28 } else { 0.1 }), mix(col_card(), Color32::BLACK, 0.3));
                             ui.painter().image(tx.id(), r.shrink(5.0), cape_uv(), Color32::WHITE);
-                            ui.painter().rect_stroke(r, Rounding::same(10.0), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { ACCENT } else { CARD_HOVER }));
+                            ui.painter().rect_stroke(r, Rounding::same(10.0), Stroke::new(if sel { 2.0 } else { 1.0 }, if sel { col_accent() } else { col_card_hover() }));
                             if resp.on_hover_text(alias).clicked() {
                                 d.cape = Some(id.clone());
                             }
@@ -686,7 +686,7 @@ impl SkinsUi {
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         let label = if d.editing.is_some() { "✔ Save" } else { "✔ Add skin" };
-                        if ui.add_enabled(d.png.is_some(), Button::new(RichText::new(label).color(ON_ACCENT)).fill(ACCENT)).clicked() {
+                        if ui.add_enabled(d.png.is_some(), Button::new(RichText::new(label).color(col_on_accent())).fill(col_accent())).clicked() {
                             save = true;
                         }
                         if ui.button("✖ Cancel").clicked() {

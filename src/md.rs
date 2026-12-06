@@ -273,11 +273,11 @@ fn video_card(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, url: &str) {
     let w = ui.available_width().min(560.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, w * 9.0 / 16.0), Sense::click());
     let p = ui.painter();
-    p.rect_filled(rect, Rounding::same(10.0), BG);
+    p.rect_filled(rect, Rounding::same(10.0), col_bg());
     if let Some(t) = &thumb {
         p.add(egui::Shape::image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE));
     }
-    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0, CARD_HOVER));
+    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0, col_card_hover()));
     let c = rect.center();
     p.circle_filled(c, 30.0, Color32::from_black_alpha(190));
     p.text(c, Align2::CENTER_CENTER, "▶", FontId::proportional(26.0), Color32::WHITE);
@@ -336,12 +336,12 @@ fn draw_run(ui: &mut Ui, run: &[Tok], size: f32, color: Color32, indent: f32, pr
                         rt = rt.italics();
                     }
                     if *cd {
-                        rt = rt.monospace().background_color(CARD_HOVER);
+                        rt = rt.monospace().background_color(col_card_hover());
                     }
                     ui.label(rt);
                 }
                 Tok::Link(s, u) => {
-                    ui.add(egui::Hyperlink::from_label_and_url(RichText::new(s).size(size).color(ACCENT).underline(), u.clone()));
+                    ui.add(egui::Hyperlink::from_label_and_url(RichText::new(s).size(size).color(col_accent()).underline(), u.clone()));
                 }
                 Tok::Img(_) => {}
             }
@@ -418,7 +418,7 @@ pub fn render(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, src: &str) {
         if t.starts_with("```") {
             flush_para(ui, &mut k, &mut para);
             if in_code {
-                Frame::none().fill(BG).rounding(Rounding::same(8.0)).inner_margin(Margin::same(10.0)).show(ui, |ui| {
+                Frame::none().fill(col_bg()).rounding(Rounding::same(8.0)).inner_margin(Margin::same(10.0)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.label(RichText::new(code.trim_end()).monospace().size(12.5).color(MUTED));
                 });
@@ -475,7 +475,7 @@ pub fn render(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, src: &str) {
             draw_inline(ui, &mut k, rest, 14.0, TEXT, indent + 6.0, Some(&format!("{num}  ")));
         } else if let Some(rest) = t.strip_prefix('>') {
             flush_para(ui, &mut k, &mut para);
-            Frame::none().fill(PANEL).rounding(Rounding::same(6.0)).inner_margin(Margin::symmetric(12.0, 6.0)).show(ui, |ui| {
+            Frame::none().fill(col_panel()).rounding(Rounding::same(6.0)).inner_margin(Margin::symmetric(12.0, 6.0)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 draw_inline(ui, &mut k, rest.trim(), 14.0, MUTED, 0.0, None);
             });

@@ -161,7 +161,7 @@ pub fn window(ctx: &egui::Context, state: &Shared, dismissed: &mut bool) {
                         ui.label(RichText::new(notes).small().color(MUTED));
                     }
                     ui.horizontal(|ui| {
-                        if ui.add(Button::new(RichText::new("Update now").color(ON_ACCENT)).fill(ACCENT)).clicked() {
+                        if ui.add(Button::new(RichText::new("Update now").color(col_on_accent())).fill(col_accent())).clicked() {
                             install(info.clone(), state.clone(), ctx.clone());
                         }
                         if ui.button("Later").clicked() {
@@ -177,7 +177,7 @@ pub fn window(ctx: &egui::Context, state: &Shared, dismissed: &mut bool) {
                 }
                 State::Ready => {
                     ui.label("Update installed. Restart to finish.");
-                    if ui.add(Button::new(RichText::new("Restart now").color(ON_ACCENT)).fill(ACCENT)).clicked() {
+                    if ui.add(Button::new(RichText::new("Restart now").color(col_on_accent())).fill(col_accent())).clicked() {
                         restart();
                     }
                 }
