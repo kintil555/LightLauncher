@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 // ---- Fill these in yourself (like `MICROSOFT_CLIENT_ID` in Modrinth's minecraft_auth.rs) ----
 /// Azure "Application (client) ID" (GUID) approved by Mojang. Empty = not set.
-pub const MICROSOFT_CLIENT_ID: &str = "";
+pub const MICROSOFT_CLIENT_ID: &str = "00000000402b5328"
 /// CurseForge API key from https://console.curseforge.com. Empty = not set.
 pub const CURSEFORGE_API_KEY: &str = "";
 // Don't commit real values if the repo is public; use env / config.json / build-time vars instead.
