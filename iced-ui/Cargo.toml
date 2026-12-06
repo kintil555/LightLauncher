@@ -1,0 +1,24 @@
+[package]
+name = "lightlauncher-iced"
+version = "0.1.0"
+edition = "2021"
+description = "LightLauncher iced front-end (real backdrop-blur glass via iced_glass)"
+
+[workspace]
+
+[dependencies]
+iced = { git = "https://github.com/maxbergmark/iced", branch = "test/force_copy_src", features = ["wgpu", "image", "advanced", "svg", "tokio", "canvas"] }
+iced_glass = { git = "https://github.com/maxbergmark/iced_glass" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+dirs = "5"
+tokio = { version = "1", features = ["rt", "time"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+sha1 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
