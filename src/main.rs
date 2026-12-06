@@ -1322,7 +1322,7 @@ impl App {
                 .fixed_pos(sel_rect.left_top() - vec2(0.0, 8.0))
                 .pivot(Align2::LEFT_BOTTOM)
                 .show(ctx, |ui| {
-                    Frame::popup(ui.style()).show(ui, |ui| {
+                    theme::surface_frame(ui, theme::GlassKind::Modal, 12.0, 8, |ui| {
                         ui.set_min_width(190.0);
                         if self.instances.is_empty() {
                             ui.label(RichText::new("No instances yet").color(MUTED));
@@ -1817,12 +1817,7 @@ impl App {
         if pick.sel >= self.instances.len() {
             pick.sel = 0;
         }
-        egui::Window::new("Install to…")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        theme::glass_window(ctx, "Install to…", Some(380.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
                 ui.set_width(380.0);
                 ui.label(RichText::new(pick.title.as_str()).size(18.0).color(col_accent()));
                 ui.label(RichText::new("Choose where this goes.").color(MUTED));
@@ -1865,12 +1860,7 @@ impl App {
         let (project, update_id) = (pick.project.clone(), pick.update.clone());
         let updating = update_id.is_some();
         let (mut open, mut install) = (true, None::<modrinth::Version>);
-        egui::Window::new(if updating { "Update modpack" } else { "Install modpack" })
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        theme::glass_window(ctx, if updating { "Update modpack" } else { "Install modpack" }, Some(440.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
                 ui.set_width(440.0);
                 let g = pick.versions.lock().unwrap();
                 match &*g {
@@ -1931,12 +1921,7 @@ impl App {
         let kind_before = self.new_kind;
         let versions = self.versions_of_kind(KINDS[self.new_kind].0);
         let loaded = matches!(&*self.manifest.lock().unwrap(), Some(Ok(_)));
-        egui::Window::new("New instance")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        theme::glass_window(ctx, "New instance", Some(340.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
                 ui.set_width(340.0);
                 ui.label("Name");
                 ui.add(egui::TextEdit::singleline(&mut self.new_name).hint_text("My instance").desired_width(f32::INFINITY));
@@ -2050,12 +2035,7 @@ impl App {
             return;
         };
         let (mut open, mut delete, mut changed) = (true, false, false);
-        egui::Window::new("Instance settings")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        theme::glass_window(ctx, "Instance settings", Some(340.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
                 ui.set_width(340.0);
                 let inst = &mut self.instances[idx];
                 ui.label("Name");
@@ -2090,12 +2070,7 @@ impl App {
         let (mut sign_out, mut cancel, mut login) = (false, false, false);
         let acct = self.account.lock().unwrap().clone();
         let st = self.auth.lock().unwrap().clone();
-        egui::Window::new("Account")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+        theme::glass_window(ctx, "Account", Some(380.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
                 ui.set_width(380.0);
                 ui.separator();
                 if let Some(a) = &acct {
@@ -2158,12 +2133,7 @@ impl App {
             .order(Order::Foreground)
             .anchor(Align2::RIGHT_TOP, [-16.0, 60.0])
             .show(ctx, |ui| {
-                Frame::NONE
-                    .fill(col_panel())
-                    .stroke(Stroke::new(1.0, col_card_hover()))
-                    .corner_radius(CornerRadius::same(14))
-                    .inner_margin(Margin::same(14))
-                    .show(ui, |ui| {
+                theme::surface_frame(ui, theme::GlassKind::Modal, 14.0, 14, |ui| {
                         ui.set_width(340.0);
                         let mut g = self.downloads.lock().unwrap();
                         ui.horizontal(|ui| {

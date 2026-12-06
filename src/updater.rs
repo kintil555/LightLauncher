@@ -147,11 +147,7 @@ pub fn window(ctx: &egui::Context, state: &Shared, dismissed: &mut bool) {
         State::Available(_) if *dismissed => return,
         _ => {}
     }
-    egui::Window::new("Update available")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::RIGHT_BOTTOM, [-18.0, -18.0])
-        .show(ctx, |ui| {
+    crate::theme::glass_window(ctx, "Update available", Some(300.0), None, Align2::RIGHT_BOTTOM, [-18.0, -18.0], |ui| {
             ui.set_width(300.0);
             match st {
                 State::Available(info) => {

@@ -325,19 +325,86 @@ pub fn paint_glass(ui: &egui::Ui, rect: Rect, kind: GlassKind, radius: f32) {
     egui_glass::paint_glass(ui, rect, &glass_style(kind, radius));
 }
 
-/// A card: frosted glass in glass mode, a flat rounded frame otherwise. `margin` is the inner padding.
-pub fn card_frame<R>(ui: &mut egui::Ui, radius: f32, margin: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// A framed surface: frosted glass of `kind` in glass mode, a flat rounded frame otherwise. `margin` is the inner padding.
+pub fn surface_frame<R>(ui: &mut egui::Ui, kind: GlassKind, radius: f32, margin: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     if glass() {
-        egui_glass::Glass::new(glass_style(GlassKind::Card, radius)).inner_margin(egui::Margin::same(margin)).preserve_theme(true).show(ui, add).inner
+        egui_glass::Glass::new(glass_style(kind, radius)).inner_margin(egui::Margin::same(margin)).preserve_theme(true).show(ui, add).inner
     } else {
+        let fill = if kind == GlassKind::Card { col_card() } else { col_panel() };
         egui::Frame::NONE
-            .fill(col_card())
+            .fill(fill)
             .stroke(Stroke::new(1.0, lerp(col_card(), col_card_hover(), 0.7)))
             .corner_radius(CornerRadius::from(radius))
             .inner_margin(egui::Margin::same(margin))
             .show(ui, add)
             .inner
     }
+}
+
+/// A card on a page.
+pub fn card_frame<R>(ui: &mut egui::Ui, radius: f32, margin: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    surface_frame(ui, GlassKind::Card, radius, margin, add)
+}
+
+/// A modal window. In glass mode the whole window (title row included) is one frosted plate; otherwise a normal
+/// egui window. `width` fixes the content width; `open` adds a close button and is cleared when it is pressed.
+pub fn glass_window<R>(
+    ctx: &egui::Context,
+    title: &str,
+    width: Option<f32>,
+    open: Option<&mut bool>,
+    anchor: egui::Align2,
+    offset: [f32; 2],
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
+    let mut win = egui::Window::new(title).collapsible(false).resizable(false).anchor(anchor, offset);
+    if !glass() {
+        if let Some(o) = open {
+            win = win.open(o);
+        }
+        return win.show(ctx, add).and_then(|r| r.inner);
+    }
+    let has_close = open.is_some();
+    let mut close = false;
+    let out = win.title_bar(false).frame(egui::Frame::NONE).show(ctx, |ui| {
+        egui_glass::Glass::new(glass_style(GlassKind::Modal, 16.0))
+            .inner_margin(egui::Margin::same(18))
+            .preserve_theme(true)
+            .show(ui, |ui| {
+                if let Some(w) = width {
+                    ui.set_width(w);
+                }
+                let header = |ui: &mut egui::Ui, close: &mut bool| {
+                    ui.label(egui::RichText::new(title).size(18.0).strong().color(col_accent()));
+                    if has_close && ui.small_button("\u{2715}").clicked() {
+                        *close = true;
+                    }
+                };
+                if width.is_some() {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(title).size(18.0).strong().color(col_accent()));
+                        if has_close {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("\u{2715}").clicked() {
+                                    close = true;
+                                }
+                            });
+                        }
+                    });
+                } else {
+                    ui.horizontal(|ui| header(ui, &mut close));
+                }
+                ui.add_space(6.0);
+                add(ui)
+            })
+            .inner
+    });
+    if close {
+        if let Some(o) = open {
+            *o = false;
+        }
+    }
+    out.and_then(|r| r.inner)
 }
 
 /// Keeps the wgpu render state so the backdrop can be re-uploaded when the accent changes. Call once at start-up.
