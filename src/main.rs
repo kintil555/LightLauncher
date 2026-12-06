@@ -49,7 +49,6 @@ enum View {
     Discover,
     Skins,
     Modpacks,
-    Settings,
     Instance(String),
 }
 
@@ -119,6 +118,7 @@ struct App {
     update: updater::Shared,
     update_dismissed: bool,
     app_settings: appsettings::SettingsUi,
+    app_settings_open: bool,
 }
 
 fn main() -> eframe::Result<()> {
@@ -275,6 +275,7 @@ impl App {
             update,
             update_dismissed: false,
             app_settings: appsettings::SettingsUi::new(),
+            app_settings_open: false,
         }
     }
 
@@ -487,6 +488,7 @@ impl App {
     fn side_bar(&mut self, ctx: &egui::Context) {
         let mut goto: Option<View> = None;
         let mut new = false;
+        let mut open_settings = false;
         egui::SidePanel::left("side")
             .exact_width(78.0)
             .resizable(false)
@@ -505,11 +507,10 @@ impl App {
                     if nav(ui, "📦", self.view == View::Modpacks, "Modpacks").clicked() {
                         goto = Some(View::Modpacks);
                     }
-                    if nav(ui, "⚙", self.view == View::Settings, "App settings").clicked() {
-                        goto = Some(View::Settings);
-                    }
                     ui.separator();
-                    ScrollArea::vertical().max_height(ui.available_height() - 64.0).show(ui, |ui| {
+                    // The list shows 3 instances at a time; more scroll.
+                    let list_h = 3.0 * 48.0 + 2.0 * ui.spacing().item_spacing.y + 6.0;
+                    ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
                         for inst in &self.instances {
                             let active = self.view == View::Instance(inst.id.clone());
                             let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
@@ -526,9 +527,12 @@ impl App {
                             }
                         }
                     });
+                    if nav(ui, "＋", false, "New instance").clicked() {
+                        new = true;
+                    }
                     ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-                        if nav(ui, "＋", false, "New instance").clicked() {
-                            new = true;
+                        if nav(ui, "⚙", self.app_settings_open, "App settings").clicked() {
+                            open_settings = true;
                         }
                     });
                 });
@@ -542,6 +546,9 @@ impl App {
         }
         if new {
             self.new_open = true;
+        }
+        if open_settings {
+            self.app_settings_open = !self.app_settings_open;
         }
     }
 
@@ -1369,13 +1376,13 @@ impl eframe::App for App {
                 View::Discover => self.discover(ui, ctx),
                 View::Skins => self.skins.ui(ui, ctx, &self.account),
                 View::Modpacks => self.modpacks(ui, ctx),
-                View::Settings => self.app_settings.ui(ui, ctx, &self.instances, busy),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
         self.new_window(ctx);
         self.dest_window(ctx);
         self.pick_window(ctx);
         self.settings_window(ctx);
+        self.app_settings.window(ctx, &mut self.app_settings_open, &self.instances, busy);
         self.account_window(ctx);
         self.skins.dialog(ctx, &self.account);
         self.downloads_popup(ctx);

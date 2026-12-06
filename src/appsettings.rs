@@ -504,12 +504,25 @@ impl SettingsUi {
         });
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, instances: &[store::Instance], busy: Option<&str>) {
+    /// Popup window with all app settings.
+    pub fn window(&mut self, ctx: &egui::Context, open: &mut bool, instances: &[store::Instance], busy: Option<&str>) {
+        if !*open {
+            return;
+        }
+        let screen = ctx.screen_rect().size();
+        egui::Window::new("App settings")
+            .open(open)
+            .collapsible(false)
+            .resizable(true)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_size([(screen.x - 160.0).clamp(420.0, 760.0), (screen.y - 120.0).clamp(320.0, 620.0)])
+            .frame(Frame::window(&ctx.style()).fill(BG).inner_margin(Margin::same(16.0)))
+            .show(ctx, |ui| self.ui(ui, ctx, instances, busy));
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, instances: &[store::Instance], busy: Option<&str>) {
         self.poll(ctx, instances);
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            ui.set_max_width(820.0);
-            ui.label(RichText::new("App settings").size(26.0).strong().color(TEXT));
-            ui.add_space(10.0);
             if let Some((msg, ok)) = &self.status {
                 ui.label(RichText::new(msg).color(if *ok { ACCENT } else { DANGER }));
                 ui.add_space(8.0);
