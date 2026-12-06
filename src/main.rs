@@ -1126,7 +1126,7 @@ impl App {
         let sc = ctx.screen_rect();
         egui::Area::new(egui::Id::new("dock_area"))
             .order(Order::Foreground)
-            .fixed_pos(sc.min)
+            .fixed_pos(egui::pos2(sc.center().x - 371.0, sc.bottom() - 62.0 - 44.0))
             .show(ctx, |ui| {
                 let c = egui::pos2(sc.center().x, sc.bottom() - 62.0);
                 let home = Rect::from_center_size(c, vec2(130.0, 88.0));
@@ -1238,8 +1238,11 @@ impl App {
         let size = (ui.available_height() - 130.0).clamp(200.0, 360.0);
         let mut open_skins = false;
         ui.vertical_centered(|ui| {
-            ui.add_space(((ui.available_height() - size - 80.0) / 2.0).max(4.0));
             let galley = ui.painter().layout_no_wrap(who, FontId::proportional(22.0), TEXT);
+            let tag_h = galley.size().y + 14.0;
+            // put the head itself at the vertical centre of the window
+            let head_top = ctx.screen_rect().center().y - size / 2.0;
+            ui.add_space((head_top - ui.cursor().min.y - tag_h - 6.0).max(4.0));
             let (tag, _) = ui.allocate_exact_size(galley.size() + vec2(32.0, 14.0), Sense::hover());
             ui.painter().rect_filled(tag, Rounding::same(8.0), Color32::from_black_alpha(190));
             ui.painter().galley(tag.center() - galley.size() / 2.0, galley, TEXT);
