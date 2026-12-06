@@ -268,22 +268,22 @@ fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> e
     let resp = ui.allocate_rect(rect, Sense::click());
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     if theme::dock_variant() == 1 {
-        // Variant 1: flat buttons inside the capsule; active = tinted pill + accent label + dot.
-        let body = Rect::from_center_size(rect.center(), size - vec2(8.0, 6.0));
+        // Variant 1: icon over label; active = solid accent pill, hover = soft highlight.
+        let body = Rect::from_center_size(rect.center(), vec2(size.x, size.y.min(50.0)));
         let p = ui.painter();
         if active {
-            p.rect_filled(body, Rounding::same(18.0), col_accent().gamma_multiply(0.22));
-            p.rect_stroke(body, Rounding::same(18.0), Stroke::new(1.0, col_accent().gamma_multiply(0.55)));
+            for i in 1..=4 {
+                let e = i as f32 * 2.0;
+                p.rect_filled(body.expand(e), Rounding::same(14.0 + e), col_accent().gamma_multiply(0.07 * (5 - i) as f32 / 4.0));
+            }
+            p.rect_filled(body, Rounding::same(14.0), col_accent());
         } else if t > 0.0 {
-            p.rect_filled(body, Rounding::same(18.0), Color32::from_white_alpha((26.0 * t) as u8));
+            p.rect_filled(body, Rounding::same(14.0), Color32::from_white_alpha((24.0 * t) as u8));
         }
-        let fg = if active { col_accent() } else { mix(MUTED, TEXT, 0.35 + 0.65 * t) };
+        let fg = if active { col_on_accent() } else { TEXT };
         let c = body.center();
-        p.text(egui::pos2(c.x, c.y - 9.0), Align2::CENTER_CENTER, icon, FontId::proportional(24.0), fg);
-        p.text(egui::pos2(c.x, c.y + 17.0), Align2::CENTER_CENTER, label, FontId::proportional(if size.x > 125.0 { 13.0 } else { 11.0 }), fg);
-        if active {
-            p.circle_filled(egui::pos2(c.x, body.bottom() - 3.5), 2.0, col_accent());
-        }
+        p.text(egui::pos2(c.x, c.y - 9.0), Align2::CENTER_CENTER, icon, FontId::proportional(22.0), fg);
+        p.text(egui::pos2(c.x, c.y + 14.0), Align2::CENTER_CENTER, label, FontId::proportional(12.0), fg);
         return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
     let body = Rect::from_center_size(rect.center(), (size - vec2(12.0, 8.0)) * (1.0 + 0.12 * t));
@@ -1164,36 +1164,105 @@ impl App {
         let acts = [active_of(&View::Discover), active_of(&View::Home), active_of(&View::Instances)];
         // Floating dock (no panel): the whole button cluster is centred horizontally near the bottom.
         let sc = ctx.screen_rect();
+        if theme::dock_variant() == 1 {
+            // Variant 1: full-width bar docked to the bottom edge.
+            egui::TopBottomPanel::bottom("dock_bar")
+                .exact_height(66.0)
+                .frame(Frame::none().fill(col_panel()))
+                .show(ctx, |ui| {
+                    let bar = ui.max_rect();
+                    let (cy, acc) = (bar.center().y, col_accent());
+                    {
+                        let p = ui.painter();
+                        let mut m = egui::epaint::Mesh::default();
+                        let (a, b) = (acc.gamma_multiply(0.22), Color32::TRANSPARENT);
+                        for (pos, col) in [(bar.left_top(), a), (bar.right_top(), a), (bar.right_top() + vec2(0.0, 16.0), b), (bar.left_top() + vec2(0.0, 16.0), b)] {
+                            m.colored_vertex(pos, col);
+                        }
+                        m.add_triangle(0, 1, 2);
+                        m.add_triangle(0, 2, 3);
+                        p.add(egui::Shape::mesh(m));
+                        p.line_segment([bar.left_top() + vec2(0.0, 0.75), bar.right_top() + vec2(0.0, 0.75)], Stroke::new(1.5, acc.gamma_multiply(0.85)));
+                    }
+                    let mut x = bar.left() + 28.0;
+                    if bar.width() > 980.0 {
+                        let lbl = Rect::from_min_size(egui::pos2(x, cy - 17.0), vec2(94.0, 34.0));
+                        let p = ui.painter();
+                        p.rect_filled(lbl, Rounding::same(12.0), col_card());
+                        p.rect_stroke(lbl, Rounding::same(12.0), Stroke::new(1.0, col_card_hover()));
+                        p.text(lbl.center(), Align2::CENTER_CENTER, "Instance:", FontId::proportional(13.0), TEXT);
+                        x += 94.0 + 8.0;
+                    }
+                    // selector (menu opens upward)
+                    let sr = Rect::from_min_size(egui::pos2(x, cy - 19.0), vec2(150.0, 38.0));
+                    sel_rect = sr;
+                    x += 150.0 + 24.0;
+                    let resp = ui.allocate_rect(sr, Sense::click());
+                    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
+                    let p = ui.painter();
+                    p.rect_filled(sr, Rounding::same(12.0), col_card());
+                    p.rect_stroke(sr, Rounding::same(12.0), Stroke::new(1.0, mix(col_card_hover(), acc, 0.7 * t)));
+                    p.text(sr.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
+                    let ac = sr.right_center() - vec2(18.0, 0.0);
+                    p.add(egui::Shape::convex_polygon(vec![ac + vec2(-5.0, -3.0), ac + vec2(5.0, -3.0), ac + vec2(0.0, 3.5)], TEXT, Stroke::NONE));
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        toggle = true;
+                    }
+                    // play / stop
+                    let br = Rect::from_min_size(egui::pos2(x, cy - 23.0), vec2(108.0, 46.0));
+                    x += 108.0 + 34.0;
+                    let bresp = ui.allocate_rect(br, Sense::click());
+                    let bt = ui.ctx().animate_bool_with_time(bresp.id, bresp.hovered(), 0.12);
+                    let p = ui.painter();
+                    let col = if is_running { DANGER } else { acc };
+                    for i in 1..=5 {
+                        let e = i as f32 * 2.0;
+                        p.rect_filled(br.expand(e), Rounding::same(12.0 + e), col.gamma_multiply(0.09 * bt * (6 - i) as f32 / 5.0));
+                    }
+                    gradient_rrect(p, br, 12.0, if sel_id.is_some() { col } else { col_card_hover() }, if sel_id.is_some() { mix(col, Color32::BLACK, 0.2) } else { col_card() });
+                    let on = if is_running { Color32::WHITE } else { col_on_accent() };
+                    p.text(br.center(), Align2::CENTER_CENTER, if is_running { "⏹ Stop" } else { "▶ Play" }, FontId::proportional(17.0), on);
+                    if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && sel_id.is_some() {
+                        if is_running {
+                            stop = true;
+                        } else {
+                            start = true;
+                        }
+                    }
+                    let divider = |ui: &Ui, x: f32| {
+                        ui.painter().line_segment([egui::pos2(x, cy - 22.0), egui::pos2(x, cy + 22.0)], Stroke::new(1.0, col_card_hover()));
+                    };
+                    divider(ui, x);
+                    x += 34.0;
+                    for (icon, label, active, v, w, gap) in [
+                        ("🏠", "Home", acts[1], View::Home, 84.0, 6.0),
+                        ("🔍", "Discover", acts[0], View::Discover, 120.0, 24.0),
+                    ] {
+                        let r = Rect::from_min_size(egui::pos2(x, cy - 26.0), vec2(w, 52.0));
+                        if dock_btn(ui, r, icon, label, active).clicked() {
+                            goto = Some(v);
+                        }
+                        x += w + gap;
+                    }
+                    divider(ui, x - 12.0);
+                    x += 12.0;
+                    let r = Rect::from_min_size(egui::pos2(x, cy - 26.0), vec2(100.0, 52.0));
+                    if dock_btn(ui, r, "📦", "Instance", acts[2]).clicked() {
+                        goto = Some(View::Instances);
+                    }
+                });
+        } else {
         egui::Area::new(egui::Id::new("dock_area"))
             .order(Order::Foreground)
             .fixed_pos(egui::pos2(sc.center().x - 371.0, sc.bottom() - 62.0 - 44.0))
             .show(ctx, |ui| {
                 let c = egui::pos2(sc.center().x, sc.bottom() - 62.0);
-                let v1 = theme::dock_variant() == 1;
-                let (hh, bh) = if v1 { (68.0, 64.0) } else { (88.0, 66.0) };
-                let home = Rect::from_center_size(c, vec2(130.0, hh));
+                let home = Rect::from_center_size(c, vec2(130.0, 88.0));
                 let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 28.0, c.y), vec2(56.0, 52.0));
                 let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 52.0));
-                let disc = Rect::from_center_size(egui::pos2(home.right() + 12.0 + 60.0, c.y), vec2(120.0, bh));
-                let inst = Rect::from_center_size(egui::pos2(disc.right() + 6.0 + 60.0, c.y), vec2(120.0, bh));
+                let disc = Rect::from_center_size(egui::pos2(home.right() + 12.0 + 60.0, c.y), vec2(120.0, 66.0));
+                let inst = Rect::from_center_size(egui::pos2(disc.right() + 6.0 + 60.0, c.y), vec2(120.0, 66.0));
                 sel_rect = sr;
-                if v1 {
-                    // one rounded capsule behind the whole cluster
-                    let cap = Rect::from_min_max(egui::pos2(sr.left() - 14.0, c.y - 42.0), egui::pos2(inst.right() + 14.0, c.y + 42.0));
-                    let p = ui.painter();
-                    for i in 1..=5 {
-                        let e = i as f32 * 3.0;
-                        p.rect_filled(cap.expand(e).translate(vec2(0.0, 4.0)), Rounding::same(42.0 + e), Color32::from_black_alpha(14 - i as u8 * 2));
-                    }
-                    if theme::glass() {
-                        gradient_rrect(p, cap, 42.0, Color32::from_white_alpha(46), Color32::from_white_alpha(18));
-                        p.rect_stroke(cap, Rounding::same(42.0), Stroke::new(1.0, Color32::from_white_alpha(70)));
-                    } else {
-                        p.rect_filled(cap, Rounding::same(42.0), col_panel());
-                        p.rect_stroke(cap, Rounding::same(42.0), Stroke::new(1.0, col_card_hover()));
-                    }
-                    theme::glass_sheen(p, cap, 42.0);
-                }
                 for (icon, label, active, v, rect) in [
                     ("🔍", "Discover", acts[0], View::Discover, disc),
                     ("🏠", "Home", acts[1], View::Home, home),
@@ -1207,13 +1276,8 @@ impl App {
                 let resp = ui.allocate_rect(sr, Sense::click());
                 let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered() || self.dock_menu, 0.12);
                 let p = ui.painter();
-                if v1 {
-                    p.rect_filled(sr, Rounding::same(18.0), Color32::from_black_alpha(if theme::glass() { 55 } else { 70 }));
-                    p.rect_stroke(sr, Rounding::same(18.0), Stroke::new(1.0, mix(col_card_hover(), col_accent(), 0.6 * t)));
-                } else {
-                    gradient_rrect(p, sr, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
-                    p.rect_stroke(sr, Rounding::same(16.0), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)));
-                }
+                gradient_rrect(p, sr, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
+                p.rect_stroke(sr, Rounding::same(16.0), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)));
                 p.text(sr.left_top() + vec2(16.0, 15.0), Align2::LEFT_CENTER, "INSTANCE", FontId::proportional(10.0), MUTED);
                 p.text(sr.left_top() + vec2(16.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
                 let ac = sr.right_center() - vec2(20.0, 0.0);
@@ -1240,6 +1304,7 @@ impl App {
                     }
                 }
             });
+        }
         if toggle {
             self.dock_menu = !self.dock_menu;
         }
@@ -2161,7 +2226,7 @@ impl eframe::App for App {
                 View::Project => self.project_page(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
-        if !theme::glass() && !matches!(self.view, View::Home | View::Skins) {
+        if !theme::glass() && theme::dock_variant() == 0 && !matches!(self.view, View::Home | View::Skins) {
             bottom_fade(ctx);
         }
         self.new_window(ctx);

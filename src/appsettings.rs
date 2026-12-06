@@ -383,55 +383,64 @@ enum Tab {
 /// Mini preview of the dock for the Preferences cards.
 fn mini_dock(p: &egui::Painter, area: egui::Rect, u: f32, variant: u8, glass: bool, acc: egui::Color32) {
     use egui::{pos2, Color32, Rect};
-    let on = if theme::col_on_accent() == Color32::WHITE { Color32::WHITE } else { Color32::from_rgb(8, 24, 14) };
-    let block = |glass: bool| if glass { Color32::from_white_alpha(46) } else { Color32::from_rgb(52, 54, 60) };
-    // (width, height, kind) kind: 0 selector, 1 play, 2 active, 3 idle
+    let on = theme::col_on_accent();
+    let idle = if glass { Color32::from_white_alpha(46) } else { Color32::from_rgb(52, 54, 60) };
+    if variant == 1 {
+        // full-width bar at the bottom edge: [Instance: | picker | Play] | Home [Discover] | Instance
+        let bar = Rect::from_min_max(pos2(area.left(), area.bottom() - 24.0 * u), area.max);
+        p.rect_filled(bar, 0.0, if glass { Color32::from_white_alpha(34) } else { Color32::from_rgb(29, 31, 35) });
+        p.line_segment([bar.left_top() + vec2(0.0, 0.5), bar.right_top() + vec2(0.0, 0.5)], Stroke::new(1.5, acc));
+        let cy = bar.center().y;
+        let mut x = bar.left() + 10.0 * u;
+        let blk = |x: f32, w: f32, h: f32, fill: Color32| {
+            let r = Rect::from_center_size(pos2(x + w / 2.0, cy), vec2(w, h));
+            p.rect_filled(r, 3.5 * u, fill);
+            r
+        };
+        blk(x, 22.0 * u, 10.0 * u, idle);
+        x += 25.0 * u;
+        let sel = blk(x, 52.0 * u, 11.0 * u, idle);
+        p.rect_filled(Rect::from_min_size(sel.left_top() + vec2(4.0 * u, 4.5 * u), vec2(26.0 * u, 2.0 * u)), 0.0, Color32::from_gray(200));
+        x += 57.0 * u;
+        let play = blk(x, 30.0 * u, 13.0 * u, acc);
+        p.rect_filled(Rect::from_center_size(play.center(), vec2(14.0 * u, 2.0 * u)), 0.0, on);
+        x += 38.0 * u;
+        p.line_segment([pos2(x, cy - 7.0 * u), pos2(x, cy + 7.0 * u)], Stroke::new(1.0, Color32::from_white_alpha(50)));
+        x += 8.0 * u;
+        for (w, active) in [(22.0, false), (32.0, true)] {
+            let r = blk(x, w * u, 16.0 * u, if active { acc } else { Color32::TRANSPARENT });
+            let fg = if active { on } else { Color32::from_gray(200) };
+            p.circle_filled(r.center() - vec2(0.0, 2.5 * u), 2.6 * u, fg);
+            p.rect_filled(Rect::from_center_size(r.center() + vec2(0.0, 4.5 * u), vec2(w * u * 0.6, 1.5 * u)), 0.0, fg);
+            x += w * u + 3.0 * u;
+        }
+        p.line_segment([pos2(x + 1.0 * u, cy - 7.0 * u), pos2(x + 1.0 * u, cy + 7.0 * u)], Stroke::new(1.0, Color32::from_white_alpha(50)));
+        x += 6.0 * u;
+        let r = blk(x, 22.0 * u, 16.0 * u, Color32::TRANSPARENT);
+        p.circle_filled(r.center() - vec2(0.0, 2.5 * u), 2.6 * u, Color32::from_gray(200));
+        p.rect_filled(Rect::from_center_size(r.center() + vec2(0.0, 4.5 * u), vec2(13.0 * u, 1.5 * u)), 0.0, Color32::from_gray(200));
+        return;
+    }
+    // default: separate floating blocks near the bottom
     let items: [(f32, f32, u8); 5] = [(54.0, 14.0, 0), (14.0, 14.0, 1), (24.0, 19.0, 2), (20.0, 15.0, 3), (20.0, 15.0, 3)];
     let gap = 4.0 * u;
     let total: f32 = items.iter().map(|i| i.0 * u).sum::<f32>() + gap * 4.0;
     let cy = area.bottom() - 15.0 * u;
     let mut x = area.center().x - total / 2.0;
-    if variant == 1 {
-        let cap = Rect::from_min_max(pos2(x - 5.0 * u, cy - 12.0 * u), pos2(x + total + 5.0 * u, cy + 12.0 * u));
-        let r = 12.0 * u;
-        if glass {
-            p.rect_filled(cap, r, Color32::from_white_alpha(40));
-            p.rect_stroke(cap, r, Stroke::new(1.0, Color32::from_white_alpha(80)));
-        } else {
-            p.rect_filled(cap, r, Color32::from_rgb(29, 31, 35));
-            p.rect_stroke(cap, r, Stroke::new(1.0, Color32::from_rgb(52, 54, 60)));
-        }
-    }
     for (w, h, kind) in items {
         let (w, h) = (w * u, h * u);
         let r = Rect::from_center_size(pos2(x + w / 2.0, cy), vec2(w, h));
         x += w + gap;
-        let rad = 4.0 * u;
-        let (fg, tint) = match (variant, kind) {
-            (_, 1) => {
-                p.rect_filled(r, rad, acc);
-                (on, true)
+        let fg = match kind {
+            1 | 2 => {
+                p.rect_filled(r, 4.0 * u, acc);
+                on
             }
-            (0, 2) => {
-                p.rect_filled(r, rad, acc);
-                (on, true)
+            _ => {
+                p.rect_filled(r, 4.0 * u, idle);
+                Color32::from_gray(190)
             }
-            (1, 2) => {
-                p.rect_filled(r, rad, acc.gamma_multiply(0.25));
-                p.rect_stroke(r, rad, Stroke::new(1.0, acc.gamma_multiply(0.6)));
-                (acc, true)
-            }
-            (0, _) => {
-                p.rect_filled(r, rad, block(glass));
-                (Color32::from_gray(190), false)
-            }
-            (_, 0) => {
-                p.rect_filled(r, rad, Color32::from_black_alpha(70));
-                (Color32::from_gray(190), false)
-            }
-            _ => (Color32::from_gray(150), false),
         };
-        let _ = tint;
         match kind {
             0 => {
                 p.rect_filled(Rect::from_min_size(r.left_top() + vec2(4.0 * u, 4.0 * u), vec2(18.0 * u, 1.5 * u)), 0.0, fg.gamma_multiply(0.5));
@@ -447,9 +456,6 @@ fn mini_dock(p: &egui::Painter, area: egui::Rect, u: f32, variant: u8, glass: bo
             _ => {
                 p.circle_filled(r.center() - vec2(0.0, 2.5 * u), 3.0 * u, fg);
                 p.rect_filled(Rect::from_center_size(r.center() + vec2(0.0, 5.0 * u), vec2(w * 0.55, 1.6 * u)), 0.0, fg.gamma_multiply(0.8));
-                if variant == 1 && kind == 2 {
-                    p.circle_filled(pos2(r.center().x, r.bottom() - 1.5 * u), 0.9 * u, acc);
-                }
             }
         }
     }
@@ -834,7 +840,7 @@ impl SettingsUi {
         section(ui, "Dock", "Layout of the bottom bar (instance picker, Play, Home, Discover, Instance).", |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
-                for (d, title, sub) in [(0u8, "Default dock", "Separate floating buttons"), (1u8, "Variant 1", "One rounded capsule, flat buttons")] {
+                for (d, title, sub) in [(0u8, "Default dock", "Separate floating buttons"), (1u8, "Variant 1", "Full-width bar docked at the bottom")] {
                     if pref_card(ui, cw, dock == d, glass, d, acc, title, sub) {
                         self.settings.dock = d;
                         changed = true;
