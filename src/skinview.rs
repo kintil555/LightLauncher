@@ -216,7 +216,7 @@ pub fn draw_head(p: &Painter, rect: Rect, yaw: f32, pitch: f32, skin: &SkinTex, 
     let mut faces = Vec::with_capacity(12);
     cuboid(&mut faces, 0, (0.0, 0.0), (8.0, 8.0, 8.0), [0.0; 3], 0.0, grid, NO_XF);
     cuboid(&mut faces, 1, (32.0, 0.0), (8.0, 8.0, 8.0), [0.0; 3], 0.5, grid, NO_XF);
-    let scale = rect.height() / 14.0;
+    let scale = rect.height() / 12.5;
     let c = rect.center();
     let (sy, cy) = yaw.sin_cos();
     let (sp, cp) = pitch.sin_cos();

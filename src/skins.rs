@@ -397,12 +397,12 @@ impl SkinsUi {
     // ---------- main view ----------
 
     /// Home-screen head that follows the mouse; darkens with a white skin icon on hover. True when clicked.
-    pub fn hero_head(&mut self, ui: &mut Ui, ctx: &Context, account: &auth::AccountSlot) -> bool {
+    pub fn hero_head(&mut self, ui: &mut Ui, ctx: &Context, account: &auth::AccountSlot, size: f32) -> bool {
         if !self.loaded {
             self.load();
         }
         self.poll(ctx, account);
-        let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 200.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
         let t = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.15);
         let (ty, tp) = match ui.input(|i| i.pointer.hover_pos()) {
             Some(m) => {
@@ -422,13 +422,13 @@ impl SkinsUi {
         match sel.as_ref().and_then(|e| self.tex_for(ctx, &e.id)) {
             Some(tex) => skinview::draw_head(&ui.painter_at(r.expand(24.0)), r, self.hy, self.hp, &tex, t),
             None => {
-                let b = r.shrink(28.0);
+                let b = r.shrink(size * 0.14);
                 gradient_rrect(ui.painter(), b, 22.0, mix(CARD_HOVER, Color32::BLACK, 0.5 * t), mix(CARD, Color32::BLACK, 0.5 * t));
-                ui.painter().text(b.center(), Align2::CENTER_CENTER, "?", FontId::proportional(54.0), mix(MUTED, Color32::BLACK, 0.5 * t));
+                ui.painter().text(b.center(), Align2::CENTER_CENTER, "?", FontId::proportional(size * 0.27), mix(MUTED, Color32::BLACK, 0.5 * t));
             }
         }
         if t > 0.0 {
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "👕", FontId::proportional(56.0), Color32::WHITE.gamma_multiply(t));
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "👕", FontId::proportional(size * 0.3), Color32::WHITE.gamma_multiply(t));
         }
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
@@ -444,7 +444,10 @@ impl SkinsUi {
             ui.label(RichText::new(" Beta ").small().color(ON_ACCENT).background_color(ACCENT_DIM));
         });
         ui.horizontal_top(|ui| {
-            self.left_panel(ui, ctx, account, signed);
+            let h = ui.available_height();
+            ScrollArea::vertical().id_source("skins_left").max_height(h).auto_shrink([true, false]).show(ui, |ui| {
+                self.left_panel(ui, ctx, account, signed);
+            });
             ui.add_space(36.0);
             self.grid(ui, ctx);
         });
