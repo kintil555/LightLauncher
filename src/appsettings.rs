@@ -350,7 +350,15 @@ fn migrate(src: &Path, dst: &Path, delete_old: bool, mig: &Arc<Mutex<Mig>>, ctx:
 
 // ---------- UI ----------
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Java,
+    Resources,
+    Directory,
+}
+
 pub struct SettingsUi {
+    tab: Tab,
     settings: Settings,
     loaded_root: PathBuf,
     usage: Option<Usage>,
@@ -370,21 +378,13 @@ pub struct SettingsUi {
 }
 
 fn section(ui: &mut Ui, title: &str, sub: &str, add: impl FnOnce(&mut Ui)) {
-    Frame::none()
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
-        .rounding(Rounding::same(14.0))
-        .inner_margin(Margin::same(18.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).size(18.0).strong().color(TEXT));
-            if !sub.is_empty() {
-                ui.label(RichText::new(sub).color(MUTED));
-            }
-            ui.add_space(10.0);
-            add(ui);
-        });
-    ui.add_space(14.0);
+    ui.label(RichText::new(title).size(18.0).strong().color(TEXT));
+    if !sub.is_empty() {
+        ui.label(RichText::new(sub).color(MUTED));
+    }
+    ui.add_space(10.0);
+    add(ui);
+    ui.add_space(8.0);
 }
 
 fn path_row(ui: &mut Ui, label: &str, path: &Path) {
@@ -403,6 +403,7 @@ fn path_row(ui: &mut Ui, label: &str, path: &Path) {
 impl SettingsUi {
     pub fn new() -> Self {
         Self {
+            tab: Tab::Java,
             settings: load(),
             loaded_root: store::root(),
             usage: None,
@@ -504,47 +505,135 @@ impl SettingsUi {
         });
     }
 
-    /// Popup window with all app settings.
+    /// Modal popup (Modrinth style): dimmed backdrop, fixed-size centered card, tabs on the left.
     pub fn window(&mut self, ctx: &egui::Context, open: &mut bool, instances: &[store::Instance], busy: Option<&str>) {
         if !*open {
             return;
         }
-        let screen = ctx.screen_rect().size();
-        egui::Window::new("App settings")
-            .open(open)
+        self.poll(ctx, instances);
+        let screen = ctx.screen_rect();
+        let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+
+        egui::Area::new(egui::Id::new("app_settings_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let r = ui.allocate_response(screen.size(), egui::Sense::click());
+                ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(160));
+                if r.clicked() {
+                    close = true;
+                }
+            });
+
+        let size = vec2((screen.width() - 80.0).clamp(480.0, 860.0), (screen.height() - 80.0).clamp(360.0, 580.0));
+        let nav_w = if size.x < 620.0 { 150.0 } else { 200.0 };
+        egui::Window::new("app_settings_window")
+            .order(egui::Order::Foreground)
+            .title_bar(false)
             .collapsible(false)
-            .resizable(true)
+            .resizable(false)
+            .movable(false)
+            .fixed_size(size)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .default_size([(screen.x - 160.0).clamp(420.0, 760.0), (screen.y - 120.0).clamp(320.0, 620.0)])
-            .frame(Frame::window(&ctx.style()).fill(BG).inner_margin(Margin::same(16.0)))
-            .show(ctx, |ui| self.ui(ui, ctx, instances, busy));
+            .frame(
+                Frame::window(&ctx.style())
+                    .fill(BG)
+                    .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
+                    .rounding(Rounding::same(16.0))
+                    .inner_margin(Margin::ZERO),
+            )
+            .show(ctx, |ui| {
+                Frame::none().inner_margin(Margin::symmetric(20.0, 14.0)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Settings").size(20.0).strong().color(TEXT));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add(Button::new(RichText::new("✕").size(15.0).color(TEXT)).min_size(vec2(30.0, 30.0))).clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                });
+                ui.separator();
+                let body_h = size.y - 74.0;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.allocate_ui(vec2(nav_w, body_h), |ui| {
+                        ui.set_min_size(vec2(nav_w, body_h));
+                        Frame::none().inner_margin(Margin::same(12.0)).show(ui, |ui| {
+                            ui.set_width(nav_w - 24.0);
+                            ui.label(RichText::new("APP").size(11.0).strong().color(MUTED));
+                            ui.add_space(4.0);
+                            for (t, icon, label) in [
+                                (Tab::Java, "☕", "Java installations"),
+                                (Tab::Resources, "📊", "Resource management"),
+                                (Tab::Directory, "📁", "App directory"),
+                            ] {
+                                let sel = self.tab == t;
+                                let b = Button::new(RichText::new(format!("{icon}  {label}")).color(if sel { ACCENT } else { TEXT }))
+                                    .fill(if sel { mix(CARD, ACCENT, 0.22) } else { egui::Color32::TRANSPARENT })
+                                    .stroke(Stroke::NONE)
+                                    .rounding(Rounding::same(8.0))
+                                    .min_size(vec2(nav_w - 24.0, 34.0));
+                                if ui.add(b).clicked() {
+                                    self.tab = t;
+                                    self.confirm = None;
+                                }
+                            }
+                            ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                                ui.label(RichText::new(format!("LightLauncher {}", env!("CARGO_PKG_VERSION"))).size(12.0).color(MUTED));
+                            });
+                        });
+                    });
+                    let (x, y0) = (ui.cursor().min.x, ui.cursor().min.y);
+                    ui.painter().vline(x, y0..=y0 + body_h, Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)));
+                    let w = size.x - nav_w - 1.0;
+                    ui.allocate_ui(vec2(w, body_h), |ui| {
+                        ScrollArea::vertical().auto_shrink([false, false]).max_height(body_h).show(ui, |ui| {
+                            Frame::none().inner_margin(Margin::symmetric(20.0, 14.0)).show(ui, |ui| {
+                                ui.set_width(w - 40.0 - 8.0);
+                                self.content(ui, ctx, busy);
+                            });
+                        });
+                    });
+                });
+            });
+        if close {
+            *open = false;
+        }
     }
 
-    fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, instances: &[store::Instance], busy: Option<&str>) {
-        self.poll(ctx, instances);
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if let Some((msg, ok)) = &self.status {
-                ui.label(RichText::new(msg).color(if *ok { ACCENT } else { DANGER }));
-                ui.add_space(8.0);
-            }
-            if let Some(reason) = busy {
+    fn content(&mut self, ui: &mut Ui, ctx: &egui::Context, busy: Option<&str>) {
+        if let Some((msg, ok)) = &self.status {
+            ui.label(RichText::new(msg).color(if *ok { ACCENT } else { DANGER }));
+            ui.add_space(8.0);
+        }
+        if let Some(reason) = busy {
+            if self.tab != Tab::Java {
                 ui.label(RichText::new(format!("Cleanup and moving data are disabled: {reason}.")).color(MUTED));
                 ui.add_space(8.0);
             }
-            section(ui, "Java", "Default Java for instances whose Java path is `java`. Instances with their own path keep it.", |ui| {
-                self.java_inner(ui, ctx, busy.is_none());
-            });
-            section(ui, "App files", "Where LightLauncher keeps its data.", |ui| self.files_inner(ui));
-            section(ui, "Storage", "See what takes space and remove what can be downloaded again.", |ui| {
-                self.storage_inner(ui, ctx, busy.is_none());
-            });
-            section(
+        }
+        let idle = busy.is_none();
+        match self.tab {
+            Tab::Java => section(
                 ui,
-                "Move app data",
-                "Move everything (instances, game files, runtimes, account) to another folder, for example another drive.",
-                |ui| self.migrate_inner(ui, ctx, busy.is_none()),
-            );
-        });
+                "Java installations",
+                "Default Java for instances whose Java path is `java`. Instances with their own path keep it.",
+                |ui| self.java_inner(ui, ctx, idle),
+            ),
+            Tab::Resources => section(ui, "Resource management", "See what takes space and remove what can be downloaded again.", |ui| {
+                self.storage_inner(ui, ctx, idle)
+            }),
+            Tab::Directory => {
+                section(ui, "App directory", "Where LightLauncher keeps its data.", |ui| self.files_inner(ui));
+                section(
+                    ui,
+                    "Move app data",
+                    "Move everything (instances, game files, runtimes, account) to another folder, for example another drive.",
+                    |ui| self.migrate_inner(ui, ctx, idle),
+                );
+            }
+        }
     }
 
     fn java_inner(&mut self, ui: &mut Ui, ctx: &egui::Context, idle: bool) {
