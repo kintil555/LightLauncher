@@ -1215,7 +1215,9 @@ impl App {
                     let p = ui.painter();
                     p.rect_filled(sr, Rounding::same(12.0), col_card());
                     p.rect_stroke(sr, Rounding::same(12.0), Stroke::new(1.0, mix(col_card_hover(), acc, 0.7 * t)));
-                    p.text(sr.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
+                    // keep the name clear of the dropdown arrow
+                    let name_clip = Rect::from_min_max(sr.min, egui::pos2(sr.right() - 34.0, sr.bottom()));
+                    p.with_clip_rect(name_clip).text(sr.left_center() + vec2(14.0, 0.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
                     let ac = sr.right_center() - vec2(18.0, 0.0);
                     p.add(egui::Shape::convex_polygon(vec![ac + vec2(-5.0, -3.0), ac + vec2(5.0, -3.0), ac + vec2(0.0, 3.5)], TEXT, Stroke::NONE));
                     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
