@@ -60,3 +60,11 @@ pub fn versions(project: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec
         modrinth::versions(project, mc, loaders)
     }
 }
+
+pub fn info(project: &str) -> Result<modrinth::Info, String> {
+    if is_cf(project) {
+        curseforge::info(project)
+    } else {
+        modrinth::project(project)
+    }
+}

@@ -85,6 +85,51 @@ pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Resul
         .collect())
 }
 
+/// Full project details for the description page.
+#[derive(Clone, Default)]
+pub struct Info {
+    pub body: String,
+    pub categories: Vec<String>,
+    pub loaders: Vec<String>,
+    pub game_versions: Vec<String>,
+    pub license: String,
+    pub followers: u64,
+    pub published: String,
+    pub updated: String,
+    pub env: String,
+    pub links: Vec<(String, String)>,
+}
+
+pub fn project(id: &str) -> Result<Info, String> {
+    let v = get(&format!("/project/{id}"), &[])?;
+    let mut links: Vec<(String, String)> = Vec::new();
+    for (k, l) in [("source_url", "Source"), ("issues_url", "Issues"), ("wiki_url", "Wiki"), ("discord_url", "Discord")] {
+        if let Some(u) = v[k].as_str().filter(|u| u.starts_with("http")) {
+            links.push((l.to_string(), u.to_string()));
+        }
+    }
+    links.push(("Modrinth page".to_string(), format!("https://modrinth.com/project/{id}")));
+    let mut cats = strings(&v["categories"]);
+    cats.extend(strings(&v["additional_categories"]));
+    let day = |k: &str| v[k].as_str().unwrap_or("").chars().take(10).collect::<String>();
+    let env = match (v["client_side"].as_str(), v["server_side"].as_str()) {
+        (Some(c), Some(s)) => format!("Client: {c}  •  Server: {s}"),
+        _ => String::new(),
+    };
+    Ok(Info {
+        body: v["body"].as_str().unwrap_or("").to_string(),
+        categories: cats,
+        loaders: strings(&v["loaders"]),
+        game_versions: strings(&v["game_versions"]),
+        license: v["license"]["name"].as_str().or_else(|| v["license"]["id"].as_str()).unwrap_or("").to_string(),
+        followers: v["followers"].as_u64().unwrap_or(0),
+        published: day("published"),
+        updated: day("updated"),
+        env,
+        links,
+    })
+}
+
 fn parse_version(v: &Value) -> Option<Version> {
     let files = v["files"].as_array()?;
     let f = files.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| files.first())?;

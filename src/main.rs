@@ -12,6 +12,7 @@ mod hub;
 mod icons;
 mod jarmeta;
 mod loader;
+mod md;
 mod modrinth;
 mod modpack;
 mod mojang;
@@ -51,6 +52,7 @@ enum View {
     Discover,
     Skins,
     Modpacks,
+    Project,
     Instance(String),
 }
 
@@ -131,6 +133,8 @@ struct App {
     content_sub: usize,
     disc_page: usize,
     pack_page: usize,
+    proj: Option<(modrinth::Hit, Shared<modrinth::Info>)>,
+    proj_back: View,
 }
 
 fn main() -> eframe::Result<()> {
@@ -257,11 +261,11 @@ fn icon_box(ui: &mut Ui, tex: Option<&egui::TextureHandle>, name: &str, size: f3
 
 /// Search result row: icon, title, author/source, description, and a fixed-width Install button
 /// that can never be pushed out of the card by long text.
-fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth::Hit, label: &str) -> bool {
-    let mut clicked = false;
+fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth::Hit, label: &str) -> u8 {
+    let mut clicked = 0u8;
     card(ui, |ui| {
         let (icon, btn_w, gap) = (56.0_f32, 120.0_f32, 14.0_f32);
-        let text_w = (ui.available_width() - icon - btn_w - gap * 2.0 - 4.0).max(140.0);
+        let text_w = (ui.available_width() - icon - btn_w - 84.0 - gap * 3.0 - 4.0).max(140.0);
         let tex = icons.url(ctx, &h.icon);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
@@ -269,7 +273,10 @@ fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth:
             ui.allocate_ui_with_layout(vec2(text_w, icon), Layout::top_down(Align::LEFT), |ui| {
                 ui.set_width(text_w);
                 let cols = (text_w / 8.0) as usize;
-                ui.label(RichText::new(ellipsize(&h.title, cols)).size(17.0).color(ACCENT));
+                let t = ui.add(egui::Label::new(RichText::new(ellipsize(&h.title, cols)).size(17.0).color(ACCENT)).sense(Sense::click()));
+                if t.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("View description").clicked() {
+                    clicked = 2;
+                }
                 ui.label(
                     RichText::new(format!("by {}  •  {} downloads  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
                         .size(12.5)
@@ -279,9 +286,15 @@ fn hit_row(ui: &mut Ui, ctx: &egui::Context, icons: &icons::Icons, h: &modrinth:
             });
             ui.vertical(|ui| {
                 ui.add_space((icon - 38.0) / 2.0);
+                if ui.add_sized(vec2(84.0, 38.0), Button::new(RichText::new("Details").size(14.0))).clicked() {
+                    clicked = 2;
+                }
+            });
+            ui.vertical(|ui| {
+                ui.add_space((icon - 38.0) / 2.0);
                 let b = Button::new(RichText::new(label).color(ON_ACCENT).size(15.0)).fill(ACCENT);
                 if ui.add_sized(vec2(btn_w, 38.0), b).clicked() {
-                    clicked = true;
+                    clicked = 1;
                 }
             });
         });
@@ -376,6 +389,31 @@ fn content_row(
     remove
 }
 
+fn side_card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    card(ui, |ui| {
+        ui.label(RichText::new(title).size(15.0).color(ACCENT));
+        add(ui);
+    });
+}
+
+fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for t in items.iter().take(max) {
+            Frame::none()
+                .fill(CARD_HOVER)
+                .rounding(Rounding::same(20.0))
+                .inner_margin(Margin::symmetric(9.0, 3.0))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(t).size(12.0).color(TEXT));
+                });
+        }
+        if items.len() > max {
+            ui.label(RichText::new(format!("+{}", items.len() - max)).size(12.0).color(MUTED));
+        }
+    });
+}
+
 // ---------- app ----------
 
 impl App {
@@ -438,6 +476,8 @@ impl App {
             content_sub: 0,
             disc_page: 0,
             pack_page: 0,
+            proj: None,
+            proj_back: View::Discover,
         }
     }
 
@@ -597,6 +637,155 @@ impl App {
         self.log(&inst.id, format!("Installing {}…", p.title));
         self.show_dl = true;
         content::install(inst, p.project.clone(), p.title.clone(), p.ptype.clone(), self.downloads.clone(), ctx.clone(), self.logs.clone());
+    }
+
+    fn install_hit(&mut self, ctx: &egui::Context, h: modrinth::Hit) {
+        if h.ptype == "modpack" {
+            self.open_pick(ctx, h.id, None);
+            return;
+        }
+        let target = self.discover_instance();
+        let p = InstallPick { project: h.id, title: h.title, ptype: h.ptype, sel: 0 };
+        if let Some(t) = target {
+            self.install_content(ctx, t, &p);
+        } else if self.instances.is_empty() {
+            self.pending_mod = Some(p);
+            self.new_open = true;
+        } else {
+            self.install_pick = Some(p);
+        }
+    }
+
+    fn open_project(&mut self, ctx: &egui::Context, h: modrinth::Hit) {
+        let slot: Shared<modrinth::Info> = Arc::new(Mutex::new(None));
+        let (s, id, c) = (slot.clone(), h.id.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = hub::info(&id);
+            *s.lock().unwrap() = Some(r);
+            c.request_repaint();
+        });
+        self.proj = Some((h, slot));
+        self.proj_back = if self.view == View::Project { self.proj_back.clone() } else { self.view.clone() };
+        self.view = View::Project;
+    }
+
+    fn project_page(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let Some((h, slot)) = self.proj.clone() else {
+            self.view = View::Discover;
+            return;
+        };
+        let (mut back, mut install) = (false, false);
+        if ui.button("‹  Back").clicked() {
+            back = true;
+        }
+        let tex = self.icons.url(ctx, &h.icon);
+        card(ui, |ui| {
+            let btn_w = 140.0;
+            let text_w = (ui.available_width() - 84.0 - btn_w - 28.0).max(160.0);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                icon_box(ui, tex.as_ref(), &h.title, 84.0);
+                ui.allocate_ui_with_layout(vec2(text_w, 84.0), Layout::top_down(Align::LEFT), |ui| {
+                    ui.set_width(text_w);
+                    ui.label(RichText::new(&h.title).size(24.0).color(TEXT));
+                    ui.label(RichText::new(&h.desc).size(14.0).color(MUTED));
+                    ui.label(
+                        RichText::new(format!("by {}  •  {} downloads  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
+                            .size(12.5)
+                            .color(MUTED),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.add_space(22.0);
+                    let b = Button::new(RichText::new("⬇ Install").color(ON_ACCENT).size(16.0)).fill(ACCENT);
+                    if ui.add_sized(vec2(btn_w, 40.0), b).clicked() {
+                        install = true;
+                    }
+                });
+            });
+        });
+        let state = slot.lock().unwrap().clone();
+        match state {
+            None => {
+                ui.label(RichText::new("Loading description…").color(MUTED));
+            }
+            Some(Err(e)) => {
+                ui.label(RichText::new(format!("Error: {e}")).color(DANGER));
+            }
+            Some(Ok(info)) => {
+                let side_w = 270.0;
+                let main_w = (ui.available_width() - side_w - 16.0 - 12.0).max(280.0);
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        ui.allocate_ui_with_layout(vec2(main_w, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                            ui.set_width(main_w);
+                            card(ui, |ui| {
+                                ui.label(RichText::new("Description").size(18.0).color(ACCENT));
+                                ui.separator();
+                                if info.body.trim().is_empty() {
+                                    ui.label(RichText::new("No description.").color(MUTED));
+                                } else {
+                                    md::render(ui, &info.body);
+                                }
+                            });
+                        });
+                        ui.allocate_ui_with_layout(vec2(side_w, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                            ui.set_width(side_w);
+                            side_card(ui, "Compatibility", |ui| {
+                                if !info.loaders.is_empty() {
+                                    tag_row(ui, &info.loaders.iter().map(|l| loader::label(l).to_string()).collect::<Vec<_>>(), 12);
+                                }
+                                if !info.game_versions.is_empty() {
+                                    let mut v = info.game_versions.clone();
+                                    v.reverse();
+                                    tag_row(ui, &v, 14);
+                                }
+                                if !info.env.is_empty() {
+                                    ui.label(RichText::new(&info.env).size(12.0).color(MUTED));
+                                }
+                            });
+                            if !info.categories.is_empty() {
+                                side_card(ui, "Categories", |ui| tag_row(ui, &info.categories, 12));
+                            }
+                            if !info.links.is_empty() {
+                                side_card(ui, "Links", |ui| {
+                                    for (l, u) in &info.links {
+                                        ui.hyperlink_to(l.as_str(), u.as_str());
+                                    }
+                                });
+                            }
+                            side_card(ui, "Details", |ui| {
+                                let mut rows: Vec<(&str, String)> = vec![("Downloads", fmt_num(h.downloads)), ("Followers", fmt_num(info.followers))];
+                                if !info.license.is_empty() {
+                                    rows.push(("License", info.license.clone()));
+                                }
+                                if !info.published.is_empty() {
+                                    rows.push(("Published", info.published.clone()));
+                                }
+                                if !info.updated.is_empty() {
+                                    rows.push(("Updated", info.updated.clone()));
+                                }
+                                for (k, v) in rows {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(k).size(12.5).color(MUTED));
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            ui.label(RichText::new(v).size(12.5).color(TEXT));
+                                        });
+                                    });
+                                }
+                            });
+                        });
+                    });
+                });
+            }
+        }
+        if back {
+            self.view = self.proj_back.clone();
+        }
+        if install {
+            self.install_hit(ctx, h);
+        }
     }
 
     // ----- panels -----
@@ -994,6 +1183,7 @@ impl App {
         }
         let state = self.hits.lock().unwrap().clone();
         let mut chosen: Option<modrinth::Hit> = None;
+        let mut opened: Option<modrinth::Hit> = None;
         match &state {
             None => {
                 ui.label(RichText::new("Searching…").color(MUTED));
@@ -1013,24 +1203,22 @@ impl App {
                 let max_h = (ui.available_height() - 56.0).max(160.0);
                 ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                     for h in hits.iter().skip(start).take(PER_PAGE) {
-                        if hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
-                            chosen = Some(h.clone());
+                        match hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
+                            1 => chosen = Some(h.clone()),
+                            2 => opened = Some(h.clone()),
+                            _ => {}
                         }
                     }
                 });
                 pager(ui, &mut self.disc_page, hits.len());
             }
         }
+        if let Some(h) = opened {
+            self.open_project(ctx, h);
+            return;
+        }
         if let Some(h) = chosen {
-            let p = InstallPick { project: h.id, title: h.title, ptype: h.ptype, sel: 0 };
-            if let Some(t) = target {
-                self.install_content(ctx, t, &p);
-            } else if self.instances.is_empty() {
-                self.pending_mod = Some(p);
-                self.new_open = true;
-            } else {
-                self.install_pick = Some(p);
-            }
+            self.install_hit(ctx, h);
         }
         if clear {
             self.discover_for = None;
@@ -1077,6 +1265,7 @@ impl App {
         }
         let state = self.pack_hits.lock().unwrap().clone();
         let mut chosen: Option<String> = None;
+        let mut opened: Option<modrinth::Hit> = None;
         match &state {
             None => {
                 ui.label(RichText::new("Searching…").color(MUTED));
@@ -1093,13 +1282,19 @@ impl App {
                 let max_h = (ui.available_height() - 56.0).max(160.0);
                 ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                     for h in hits.iter().skip(start).take(PER_PAGE) {
-                        if hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
-                            chosen = Some(h.id.clone());
+                        match hit_row(ui, ctx, &self.icons, h, "⬇ Install") {
+                            1 => chosen = Some(h.id.clone()),
+                            2 => opened = Some(h.clone()),
+                            _ => {}
                         }
                     }
                 });
                 pager(ui, &mut self.pack_page, hits.len());
             }
+        }
+        if let Some(h) = opened {
+            self.open_project(ctx, h);
+            return;
         }
         if let Some(id) = chosen {
             self.open_pick(ctx, id, None);
@@ -1528,6 +1723,7 @@ impl eframe::App for App {
                 View::Discover => self.discover(ui, ctx),
                 View::Skins => self.skins.ui(ui, ctx, &self.account),
                 View::Modpacks => self.modpacks(ui, ctx),
+                View::Project => self.project_page(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
         self.new_window(ctx);

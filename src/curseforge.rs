@@ -190,3 +190,68 @@ mod tests {
         assert_eq!(v.deps[0].project.as_deref(), Some("cf:306612"));
     }
 }
+
+fn html_to_text(h: &str) -> String {
+    let h = h
+        .replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n")
+        .replace("</p>", "\n").replace("</li>", "\n").replace("<li>", "- ")
+        .replace("</h1>", "\n").replace("</h2>", "\n").replace("</h3>", "\n").replace("</div>", "\n");
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in h.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
+}
+
+pub fn info(id: &str) -> Result<crate::modrinth::Info, String> {
+    let n = id.trim_start_matches(PREFIX);
+    let m = get(&format!("/mods/{n}"), &[])?["data"].clone();
+    let body = get(&format!("/mods/{n}/description"), &[])
+        .ok()
+        .and_then(|v| v["data"].as_str().map(html_to_text))
+        .unwrap_or_default();
+    let mut versions: Vec<String> = Vec::new();
+    let mut loaders: Vec<String> = Vec::new();
+    for f in m["latestFilesIndexes"].as_array().cloned().unwrap_or_default() {
+        if let Some(g) = f["gameVersion"].as_str() {
+            if !versions.iter().any(|x| x == g) {
+                versions.push(g.to_string());
+            }
+        }
+        let l = match f["modLoader"].as_u64() {
+            Some(1) => "forge",
+            Some(4) => "fabric",
+            Some(5) => "quilt",
+            Some(6) => "neoforge",
+            _ => "",
+        };
+        if !l.is_empty() && !loaders.iter().any(|x| x == l) {
+            loaders.push(l.to_string());
+        }
+    }
+    let mut links: Vec<(String, String)> = Vec::new();
+    for (k, l) in [("websiteUrl", "CurseForge page"), ("sourceUrl", "Source"), ("issuesUrl", "Issues"), ("wikiUrl", "Wiki")] {
+        if let Some(u) = m["links"][k].as_str().filter(|u| u.starts_with("http")) {
+            links.push((l.to_string(), u.to_string()));
+        }
+    }
+    let day = |k: &str| m[k].as_str().unwrap_or("").chars().take(10).collect::<String>();
+    Ok(crate::modrinth::Info {
+        body: if body.trim().is_empty() { m["summary"].as_str().unwrap_or("").to_string() } else { body },
+        categories: m["categories"].as_array().map(|a| a.iter().filter_map(|c| c["name"].as_str().map(String::from)).collect()).unwrap_or_default(),
+        loaders,
+        game_versions: versions,
+        license: String::new(),
+        followers: m["thumbsUpCount"].as_u64().unwrap_or(0),
+        published: day("dateCreated"),
+        updated: day("dateModified"),
+        env: String::new(),
+        links,
+    })
+}

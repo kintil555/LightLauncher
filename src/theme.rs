@@ -1,15 +1,15 @@
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Stroke, TextStyle};
 
-pub const BG: Color32 = Color32::from_rgb(13, 17, 23);
-pub const PANEL: Color32 = Color32::from_rgb(20, 26, 34);
-pub const CARD: Color32 = Color32::from_rgb(27, 35, 46);
-pub const CARD_HOVER: Color32 = Color32::from_rgb(36, 47, 62);
-pub const ACCENT: Color32 = Color32::from_rgb(190, 225, 255); // white-blue
-pub const ACCENT_DIM: Color32 = Color32::from_rgb(108, 160, 210);
-pub const TEXT: Color32 = Color32::from_rgb(232, 240, 250);
-pub const MUTED: Color32 = Color32::from_rgb(138, 154, 173);
-pub const DANGER: Color32 = Color32::from_rgb(255, 105, 125);
-pub const ON_ACCENT: Color32 = Color32::from_rgb(10, 22, 36);
+pub const BG: Color32 = Color32::from_rgb(22, 24, 28); // Modrinth surface-1
+pub const PANEL: Color32 = Color32::from_rgb(29, 31, 35);
+pub const CARD: Color32 = Color32::from_rgb(39, 41, 46);
+pub const CARD_HOVER: Color32 = Color32::from_rgb(52, 54, 60);
+pub const ACCENT: Color32 = Color32::from_rgb(27, 217, 106); // Modrinth brand green
+pub const ACCENT_DIM: Color32 = Color32::from_rgb(0, 175, 92);
+pub const TEXT: Color32 = Color32::from_rgb(236, 240, 245);
+pub const MUTED: Color32 = Color32::from_rgb(150, 162, 176);
+pub const DANGER: Color32 = Color32::from_rgb(255, 73, 110);
+pub const ON_ACCENT: Color32 = Color32::from_rgb(8, 24, 14);
 
 pub const PALETTE: [Color32; 6] = [
     Color32::from_rgb(120, 190, 255),
@@ -40,7 +40,7 @@ pub fn apply(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = BG;
     v.window_fill = PANEL;
-    v.extreme_bg_color = Color32::from_rgb(10, 13, 18);
+    v.extreme_bg_color = Color32::from_rgb(14, 15, 18);
     v.window_rounding = Rounding::same(16.0);
     v.window_stroke = Stroke::new(1.0, CARD_HOVER);
     v.selection.bg_fill = ACCENT_DIM;
