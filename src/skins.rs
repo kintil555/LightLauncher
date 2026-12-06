@@ -38,6 +38,9 @@ struct Saved {
     selected: Option<String>,
     #[serde(default)]
     skins: Vec<Entry>,
+    /// Account UUIDs whose current skin was already auto-imported
+    #[serde(default)]
+    imported: Vec<String>,
 }
 
 fn dir() -> std::path::PathBuf {
@@ -83,6 +86,7 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
 struct CapeData {
     id: String,
     alias: String,
+    active: bool,
     png: Vec<u8>,
 }
 
@@ -108,7 +112,12 @@ fn fetch_profile(token: &str) -> Result<Profile, String> {
     for c in j["capes"].as_array().into_iter().flatten() {
         let (Some(id), Some(url)) = (c["id"].as_str(), c["url"].as_str()) else { continue };
         if let Ok(png) = get_bytes(url) {
-            capes.push(CapeData { id: id.to_string(), alias: c["alias"].as_str().unwrap_or("Cape").to_string(), png });
+            capes.push(CapeData {
+                id: id.to_string(),
+                alias: c["alias"].as_str().unwrap_or("Cape").to_string(),
+                active: c["state"] == "ACTIVE",
+                png,
+            });
         }
     }
     Ok(Profile { skin, capes })
@@ -171,6 +180,7 @@ pub struct SkinsUi {
     profile: Slot<Profile>,
     fetching: bool,
     fetched_for: String,
+    acct_name: String,
     draft: Option<Draft>,
     yaw: f32,
     task: Slot<String>,
@@ -209,6 +219,7 @@ impl SkinsUi {
             profile: Arc::new(Mutex::new(None)),
             fetching: false,
             fetched_for: String::new(),
+            acct_name: String::new(),
             draft: None,
             yaw: 0.6,
             task: Arc::new(Mutex::new(None)),
@@ -271,6 +282,12 @@ impl SkinsUi {
                     }
                     self.capes = p.capes;
                     self.acct_skin = p.skin;
+                    let uuid = self.fetched_for.clone();
+                    if !uuid.is_empty() && self.acct_skin.is_some() && !self.saved.imported.contains(&uuid) {
+                        self.saved.imported.push(uuid);
+                        let name = if self.acct_name.is_empty() { "Current skin".to_string() } else { self.acct_name.clone() };
+                        self.import_current(&name);
+                    }
                 }
                 Err(e) => self.msg = Some((false, e)),
             }
@@ -289,6 +306,7 @@ impl SkinsUi {
         let acc = account.lock().unwrap().clone();
         match acc {
             Some(a) => {
+                self.acct_name = a.name.clone();
                 if !self.fetching && self.fetched_for != a.uuid {
                     self.fetching = true;
                     self.fetched_for = a.uuid.clone();
@@ -337,7 +355,7 @@ impl SkinsUi {
         });
     }
 
-    fn import_current(&mut self) {
+    fn import_current(&mut self, name: &str) {
         let Some((png, slim)) = self.acct_skin.clone() else { return };
         let id = new_id();
         let _ = std::fs::create_dir_all(dir());
@@ -345,7 +363,8 @@ impl SkinsUi {
             self.msg = Some((false, format!("Could not save skin: {e}")));
             return;
         }
-        self.saved.skins.push(Entry { id: id.clone(), name: "Current skin".into(), slim, cape: None });
+        let cape = self.capes.iter().find(|c| c.active).map(|c| c.id.clone());
+        self.saved.skins.push(Entry { id: id.clone(), name: name.to_string(), slim, cape });
         self.saved.selected = Some(id);
         self.save();
     }
@@ -434,7 +453,8 @@ impl SkinsUi {
                 ui.label(RichText::new("Sign in to apply skins and use capes.").small().color(MUTED));
             }
             if self.acct_skin.is_some() && ui.button("Import current skin").clicked() {
-                self.import_current();
+                let name = if self.acct_name.is_empty() { "Current skin".to_string() } else { self.acct_name.clone() };
+                self.import_current(&name);
             }
             if let Some((ok, m)) = &self.msg {
                 ui.label(RichText::new(m).small().color(if *ok { ACCENT } else { DANGER }));
