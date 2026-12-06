@@ -259,6 +259,11 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 
 /// Rounded rectangle filled with a diagonal gradient (`c0` top-left -> `c1` bottom-right).
 pub fn gradient_rrect(p: &Painter, rect: Rect, radius: f32, c0: Color32, c1: Color32) {
+    p.add(gradient_rrect_shape(rect, radius, c0, c1));
+}
+
+/// Same gradient as `gradient_rrect`, returned as a shape so it can be stored into a reserved painter slot.
+pub fn gradient_rrect_shape(rect: Rect, radius: f32, c0: Color32, c1: Color32) -> Shape {
     let r = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let corners = [
         (rect.right() - r, rect.top() + r, -90.0f32),
@@ -283,7 +288,7 @@ pub fn gradient_rrect(p: &Painter, rect: Rect, radius: f32, c0: Color32, c1: Col
     for i in 0..n {
         m.indices.extend_from_slice(&[0, 1 + i, 1 + (i + 1) % n]);
     }
-    p.add(Shape::mesh(m));
+    Shape::mesh(m)
 }
 
 /// Equal-width columns filling `avail`: returns (columns, card width).

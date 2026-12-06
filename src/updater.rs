@@ -33,7 +33,7 @@ pub fn new_state() -> Shared {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().user_agent("LightLauncher-updater").timeout(Duration::from_secs(120)).build()
+    ureq::AgentBuilder::new().user_agent("EmeraldLauncher-updater").timeout(Duration::from_secs(120)).build()
 }
 
 fn parse_version(v: &str) -> Vec<u32> {
@@ -151,7 +151,7 @@ pub fn window(ctx: &egui::Context, state: &Shared, dismissed: &mut bool) {
             ui.set_width(300.0);
             match st {
                 State::Available(info) => {
-                    ui.label(RichText::new(format!("LightLauncher {} is out (you have {})", info.version, env!("CARGO_PKG_VERSION"))).strong());
+                    ui.label(RichText::new(format!("EmeraldLauncher {} is out (you have {})", info.version, env!("CARGO_PKG_VERSION"))).strong());
                     let notes: String = info.notes.trim().chars().take(240).collect();
                     if !notes.is_empty() {
                         ui.label(RichText::new(notes).small().color(MUTED));

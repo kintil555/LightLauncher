@@ -40,11 +40,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            src: target/release/lightlauncher
-            asset: lightlauncher-linux-x64
+            src: target/release/emeraldlauncher
+            asset: emeraldlauncher-linux-x64
           - os: windows-latest
-            src: target/release/lightlauncher.exe
-            asset: lightlauncher-windows-x64.exe
+            src: target/release/emeraldlauncher.exe
+            asset: emeraldlauncher-windows-x64.exe
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -61,8 +61,8 @@ jobs:
           sed -i "0,/^version = \".*\"/s//version = \"$v\"/" Cargo.toml
       - run: cargo build --release
         env:
-          LIGHTLAUNCHER_DEFAULT_CLIENT_ID: ${{ secrets.LL_CLIENT_ID }}
-          LIGHTLAUNCHER_DEFAULT_CF_KEY: ${{ secrets.LL_CF_KEY }}
+          EMERALDLAUNCHER_DEFAULT_CLIENT_ID: ${{ secrets.LL_CLIENT_ID }}
+          EMERALDLAUNCHER_DEFAULT_CF_KEY: ${{ secrets.LL_CF_KEY }}
       - name: Rename asset
         shell: bash
         run: cp "${{ matrix.src }}" "${{ matrix.asset }}"

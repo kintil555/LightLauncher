@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 const API: &str = "https://api.modrinth.com/v2";
-const UA: &str = "kintil555/LightLauncher/0.2";
+const UA: &str = "kintil555/EmeraldLauncher/0.2";
 
 #[derive(Clone)]
 pub struct Hit {

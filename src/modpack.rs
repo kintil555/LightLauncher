@@ -111,7 +111,7 @@ fn parse_curseforge(m: &Value) -> Result<Pack, String> {
     let (mc, loader, lv) = cf_loader(m)?;
     let key = store::curseforge_key();
     if key.is_empty() {
-        return Err("CurseForge packs need an API key: set LIGHTLAUNCHER_CF_KEY or curseforge_api_key in config.json (free at console.curseforge.com).".into());
+        return Err("CurseForge packs need an API key: set EMERALDLAUNCHER_CF_KEY or curseforge_api_key in config.json (free at console.curseforge.com).".into());
     }
     let ids: Vec<u64> = m["files"]
         .as_array()
@@ -264,6 +264,7 @@ fn execute(src: Source, update: Option<store::Instance>, env: &Env, dl: u64) -> 
         java: "java".into(),
         modpack_id: String::new(),
         modpack_version: String::new(),
+        extra: Default::default(),
     });
     inst.version = pack.mc.clone();
     inst.kind = entry.kind.clone();

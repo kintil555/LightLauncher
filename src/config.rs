@@ -1,12 +1,12 @@
 //! Central config for credentials: Microsoft OAuth client ID and CurseForge API key.
 //!
 //! Lookup order (first non-empty wins):
-//!   1. env var            `LIGHTLAUNCHER_CLIENT_ID` / `LIGHTLAUNCHER_CF_KEY`
-//!   2. user config        `<data dir>/LightLauncher/config.json`   (written by the in-app fields)
-//!   3. portable config    `lightlauncher.config.json` next to the executable or in the working dir
+//!   1. env var            `EMERALDLAUNCHER_CLIENT_ID` / `EMERALDLAUNCHER_CF_KEY`
+//!   2. user config        `<data dir>/EmeraldLauncher/config.json`   (written by the in-app fields)
+//!   3. portable config    `emeraldlauncher.config.json` next to the executable or in the working dir
 //!   4. legacy files       `client_id.txt` / `curseforge_key.txt` in the data dir
 //!   5. constants `MICROSOFT_CLIENT_ID` / `CURSEFORGE_API_KEY` below (last fallback)
-//!   4b. build-time default `LIGHTLAUNCHER_DEFAULT_CLIENT_ID` / `LIGHTLAUNCHER_DEFAULT_CF_KEY`
+//!   4b. build-time default `EMERALDLAUNCHER_DEFAULT_CLIENT_ID` / `EMERALDLAUNCHER_DEFAULT_CF_KEY`
 //!      (set while running `cargo build`, embedded in the binary like the Modrinth App does)
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -20,17 +20,37 @@ pub const CURSEFORGE_API_KEY: &str = "$2a$10$.4F3jIbmUyXZPWC/svOhxe8RzDCGevs4.qH
 // Don't commit real values if the repo is public; use env / config.json / build-time vars instead.
 // -------------------------------------------------------------------------------------------
 
-pub const ENV_CLIENT_ID: &str = "LIGHTLAUNCHER_CLIENT_ID";
-pub const ENV_CF_KEY: &str = "LIGHTLAUNCHER_CF_KEY";
-pub const PORTABLE_NAME: &str = "lightlauncher.config.json";
+pub const ENV_CLIENT_ID: &str = "EMERALDLAUNCHER_CLIENT_ID";
+pub const ENV_CF_KEY: &str = "EMERALDLAUNCHER_CF_KEY";
+pub const PORTABLE_NAME: &str = "emeraldlauncher.config.json";
+/// Name used before the rename to EmeraldLauncher; still read so old setups keep working.
+const LEGACY_PORTABLE_NAME: &str = "lightlauncher.config.json";
 
-const BUILD_CLIENT_ID: Option<&str> = option_env!("LIGHTLAUNCHER_DEFAULT_CLIENT_ID");
-const BUILD_CF_KEY: Option<&str> = option_env!("LIGHTLAUNCHER_DEFAULT_CF_KEY");
+const BUILD_CLIENT_ID: Option<&str> = match option_env!("EMERALDLAUNCHER_DEFAULT_CLIENT_ID") {
+    Some(v) => Some(v),
+    None => option_env!("LIGHTLAUNCHER_DEFAULT_CLIENT_ID"),
+};
+const BUILD_CF_KEY: Option<&str> = match option_env!("EMERALDLAUNCHER_DEFAULT_CF_KEY") {
+    Some(v) => Some(v),
+    None => option_env!("LIGHTLAUNCHER_DEFAULT_CF_KEY"),
+};
 
-const BUILD_REDIRECT_URI: Option<&str> = option_env!("LIGHTLAUNCHER_REDIRECT_URI");
-const BUILD_OAUTH_SCOPE: Option<&str> = option_env!("LIGHTLAUNCHER_OAUTH_SCOPE");
-const BUILD_AUTH_URL: Option<&str> = option_env!("LIGHTLAUNCHER_AUTH_URL");
-const BUILD_TOKEN_URL: Option<&str> = option_env!("LIGHTLAUNCHER_TOKEN_URL");
+const BUILD_REDIRECT_URI: Option<&str> = match option_env!("EMERALDLAUNCHER_REDIRECT_URI") {
+    Some(v) => Some(v),
+    None => option_env!("LIGHTLAUNCHER_REDIRECT_URI"),
+};
+const BUILD_OAUTH_SCOPE: Option<&str> = match option_env!("EMERALDLAUNCHER_OAUTH_SCOPE") {
+    Some(v) => Some(v),
+    None => option_env!("LIGHTLAUNCHER_OAUTH_SCOPE"),
+};
+const BUILD_AUTH_URL: Option<&str> = match option_env!("EMERALDLAUNCHER_AUTH_URL") {
+    Some(v) => Some(v),
+    None => option_env!("LIGHTLAUNCHER_AUTH_URL"),
+};
+const BUILD_TOKEN_URL: Option<&str> = match option_env!("EMERALDLAUNCHER_TOKEN_URL") {
+    Some(v) => Some(v),
+    None => option_env!("LIGHTLAUNCHER_TOKEN_URL"),
+};
 
 pub const DEFAULT_SCOPE: &str = "XboxLive.signin offline_access";
 pub const DEFAULT_AUTH_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
@@ -60,7 +80,7 @@ pub struct Config {
     pub token_url: String,
 }
 
-/// `<data dir>/LightLauncher/config.json`
+/// `<data dir>/EmeraldLauncher/config.json`
 pub fn user_path() -> PathBuf {
     store::root().join("config.json")
 }
@@ -71,9 +91,11 @@ fn portable_paths() -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             v.push(dir.join(PORTABLE_NAME));
+            v.push(dir.join(LEGACY_PORTABLE_NAME));
         }
     }
     v.push(PathBuf::from(PORTABLE_NAME));
+    v.push(PathBuf::from(LEGACY_PORTABLE_NAME));
     v
 }
 
@@ -86,8 +108,10 @@ fn clean(s: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
+/// Reads `EMERALDLAUNCHER_*`, falling back to the pre-rename `LIGHTLAUNCHER_*` name.
 fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().and_then(|v| clean(&v))
+    let legacy = name.replacen("EMERALDLAUNCHER", "LIGHTLAUNCHER", 1);
+    [name, legacy.as_str()].iter().find_map(|n| std::env::var(n).ok().and_then(|v| clean(&v)))
 }
 
 fn legacy(name: &str) -> Option<String> {

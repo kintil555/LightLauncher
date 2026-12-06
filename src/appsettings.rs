@@ -678,20 +678,15 @@ impl SettingsUi {
         let screen = ctx.content_rect();
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-        egui::Area::new(egui::Id::new("app_settings_backdrop"))
-            .order(egui::Order::Middle)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let r = ui.allocate_response(screen.size(), egui::Sense::click());
-                ui.painter().rect_filled(screen, 0.0, egui::Color32::from_black_alpha(160));
-                if r.clicked() {
-                    close = true;
-                }
-            });
+        if theme::scrim(ctx, "app_settings") {
+            close = true;
+        }
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("app_settings_window")));
 
         let size = vec2((screen.width() - 80.0).clamp(480.0, 860.0), (screen.height() - 80.0).clamp(360.0, 580.0));
         let nav_w = if size.x < 620.0 { 150.0 } else { 200.0 };
         egui::Window::new("app_settings_window")
+            .id(egui::Id::new("app_settings_window"))
             .order(egui::Order::Foreground)
             .title_bar(false)
             .collapsible(false)
@@ -748,7 +743,7 @@ impl SettingsUi {
                                 }
                             }
                             ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                                ui.label(RichText::new(format!("LightLauncher {}", env!("CARGO_PKG_VERSION"))).size(12.0).color(MUTED));
+                                ui.label(RichText::new(format!("EmeraldLauncher {}", env!("CARGO_PKG_VERSION"))).size(12.0).color(MUTED));
                             });
                         });
                     });
@@ -794,7 +789,7 @@ impl SettingsUi {
                 self.storage_inner(ui, ctx, idle)
             }),
             Tab::Directory => {
-                section(ui, "App directory", "Where LightLauncher keeps its data.", |ui| self.files_inner(ui));
+                section(ui, "App directory", "Where EmeraldLauncher keeps its data.", |ui| self.files_inner(ui));
                 section(
                     ui,
                     "Move app data",
@@ -1085,7 +1080,7 @@ impl SettingsUi {
         ui.horizontal(|ui| {
             if crate::theme::btn_en(ui, idle, "Choose new folder…").clicked() {
                 if let Some(p) = rfd::FileDialog::new().set_title("Select new app data folder").pick_folder() {
-                    let t = if is_effectively_empty(&p) { p } else { p.join("LightLauncher") };
+                    let t = if is_effectively_empty(&p) { p } else { p.join("EmeraldLauncher") };
                     self.mig_target = Some(t);
                     self.status = None;
                 }
@@ -1179,7 +1174,7 @@ mod tests {
         std::fs::write(src.join("instances/a/saves/w.dat"), vec![7u8; 1000]).unwrap();
         std::fs::write(src.join("instances.json"), "[]").unwrap();
         std::fs::write(src.join(POINTER_NAME), "keep").unwrap();
-        let dst = tmp("m-dst").join("LightLauncher");
+        let dst = tmp("m-dst").join("EmeraldLauncher");
         let mig = Arc::new(Mutex::new(Mig::default()));
         let ctx = egui::Context::default();
         // set_root writes the real pointer file: point config dir at a temp HOME first

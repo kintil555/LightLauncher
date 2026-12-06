@@ -42,7 +42,7 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         return Err("icon url must be https".into());
     }
     let resp = ureq::get(url)
-        .set("User-Agent", "kintil555/LightLauncher/0.2")
+        .set("User-Agent", "kintil555/EmeraldLauncher/0.2")
         .call()
         .map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
@@ -133,6 +133,18 @@ pub fn loader_icon(ctx: &egui::Context, loader: &str) -> TextureHandle {
     }
     let img = decode(bytes, 64).unwrap_or_else(|_| ColorImage::filled([4, 4], egui::Color32::GRAY));
     let tex = ctx.load_texture(format!("loader_{key}"), img, TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    tex
+}
+
+/// EmeraldLauncher logo for the title bar (embedded PNG, created once per context).
+pub fn app_logo(ctx: &egui::Context) -> TextureHandle {
+    let id = egui::Id::new("app_logo");
+    if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(id)) {
+        return t;
+    }
+    let img = decode(include_bytes!("../assets/icon.png"), 128).unwrap_or_else(|_| ColorImage::filled([4, 4], egui::Color32::GRAY));
+    let tex = ctx.load_texture("app_logo", img, TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
     tex
 }

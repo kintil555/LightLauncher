@@ -1,5 +1,5 @@
 //! Managed Java runtimes: picks the Java major version a Minecraft version needs and downloads a
-//! matching Temurin JRE (Adoptium) into `<data dir>/LightLauncher/runtimes/java-<major>` on first use.
+//! matching Temurin JRE (Adoptium) into `<data dir>/EmeraldLauncher/runtimes/java-<major>` on first use.
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::store;
 use eframe::egui;
@@ -81,7 +81,7 @@ fn download(major: u32, dls: &Downloads, ctx: &egui::Context, log: &dyn Fn(Strin
     let id = mojang::begin(dls, format!("Java {major} runtime"), false);
     let res = (|| -> Result<(), String> {
         let agent = ureq::AgentBuilder::new()
-            .user_agent("LightLauncher")
+            .user_agent("EmeraldLauncher")
             .timeout_connect(Duration::from_secs(20))
             .timeout_read(Duration::from_secs(60))
             .build();

@@ -364,7 +364,7 @@ fn run(
     map.insert("user_type", ptype);
     map.insert("version_type", v["type"].as_str().unwrap_or("release").into());
     map.insert("natives_directory", natives_dir.display().to_string());
-    map.insert("launcher_name", "LightLauncher".into());
+    map.insert("launcher_name", "EmeraldLauncher".into());
     map.insert("launcher_version", "0.2".into());
     map.insert("classpath", classpath);
     map.insert("classpath_separator", sep.into());
@@ -386,8 +386,34 @@ fn run(
         args.extend(old.split_whitespace().map(|s| subst(s, &map)));
     }
 
+    let o = &inst.extra;
+    // Extra JVM arguments go right after -Xmx.
+    args.splice(1..1, o.java_args.split_whitespace().map(String::from));
+    if o.fullscreen {
+        args.push("--fullscreen".into());
+    } else if o.width > 0 && o.height > 0 {
+        args.extend(["--width".to_string(), o.width.to_string(), "--height".to_string(), o.height.to_string()]);
+    }
+
+    run_hook("pre-launch", &o.pre_launch, inst, &game_dir, log)?;
     log(format!("Launching with {java}"));
-    let mut cmd = Command::new(&java);
+    let wrapper: Vec<String> = o.wrapper.split_whitespace().map(String::from).collect();
+    let mut cmd = match wrapper.split_first() {
+        Some((w, rest)) => {
+            let mut c = Command::new(w);
+            c.args(rest).arg(&java);
+            c
+        }
+        None => Command::new(&java),
+    };
+    for line in o.env_vars.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            let k = k.trim();
+            if !k.is_empty() {
+                cmd.env(k, v.trim());
+            }
+        }
+    }
     cmd.args(&args).current_dir(&game_dir).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
@@ -429,5 +455,41 @@ fn run(
     }
     running.lock().unwrap().remove(&inst.id);
     ctx.request_repaint();
+    if let Err(e) = run_hook("post-exit", &o.post_exit, inst, &game_dir, log) {
+        log(e);
+    }
     Ok(())
+}
+
+/// Runs a user-defined shell command in the game folder. `INST_ID`, `INST_NAME`, `INST_DIR` and
+/// `INST_MC_VER` are set for it. An empty command does nothing.
+fn run_hook(label: &str, line: &str, inst: &store::Instance, dir: &Path, log: &impl Fn(String)) -> Result<(), String> {
+    if line.trim().is_empty() {
+        return Ok(());
+    }
+    log(format!("Running {label} hook: {line}"));
+    #[cfg(windows)]
+    let mut c = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", line]);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut c = {
+        let mut c = Command::new("sh");
+        c.args(["-c", line]);
+        c
+    };
+    c.current_dir(dir).env("INST_ID", &inst.id).env("INST_NAME", &inst.name).env("INST_DIR", dir).env("INST_MC_VER", &inst.version);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000);
+    }
+    let st = c.status().map_err(|e| format!("{label} hook failed to start: {e}"))?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("{label} hook exited with {st}"))
+    }
 }

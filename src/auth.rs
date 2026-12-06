@@ -62,7 +62,7 @@ fn rt() -> Result<tokio::runtime::Runtime, String> {
 }
 
 fn http() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder().user_agent("LightLauncher").build().map_err(|e| e.to_string())
+    reqwest::Client::builder().user_agent("EmeraldLauncher").build().map_err(|e| e.to_string())
 }
 
 fn app_config(client_id: &str) -> MsaApplicationConfig {

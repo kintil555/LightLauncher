@@ -30,7 +30,7 @@ pub fn label(loader: &str) -> &'static str {
 
 fn get_json(url: &str) -> Result<Value, String> {
     let text = ureq::get(url)
-        .set("User-Agent", "kintil555/LightLauncher/0.1")
+        .set("User-Agent", "kintil555/EmeraldLauncher/0.1")
         .call()
         .map_err(|e| format!("{url}: {e}"))?
         .into_string()

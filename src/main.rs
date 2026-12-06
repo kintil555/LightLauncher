@@ -107,6 +107,8 @@ struct App {
     loader_key: (usize, String),
     loader_list: Shared<Vec<String>>,
     settings_open: bool,
+    /// Selected tab of the instance settings window.
+    inst_tab: u8,
     logs: launch::Logs,
     running: launch::Running,
     auth: auth::AuthState,
@@ -151,7 +153,7 @@ fn main() -> eframe::Result<()> {
     config::ensure_file();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("LightLauncher")
+            .with_title("EmeraldLauncher")
             .with_decorations(false)
             .with_inner_size([1180.0, 720.0])
             .with_min_inner_size([860.0, 520.0])
@@ -159,7 +161,7 @@ fn main() -> eframe::Result<()> {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    eframe::run_native("LightLauncher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("EmeraldLauncher", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }
 
 /// Window / taskbar icon (pixel-art gem), embedded in the binary.
@@ -262,8 +264,7 @@ fn circ_btn(ui: &mut Ui, icon: &str, enabled: bool) -> egui::Response {
     let hov = enabled && resp.hovered();
     let p = ui.painter();
     theme::glass_shadow(p, rect, 15.0, 0.8);
-    p.circle_filled(rect.center(), 15.0, if hov { col_card_hover() } else { col_card() });
-    p.circle_stroke(rect.center(), 15.0, Stroke::new(1.0, col_card_hover()));
+    theme::paint_button_ex(p, rect, 15.0, if hov { col_card_hover() } else { mix(col_card_hover(), col_card(), 0.35) }, if hov { 1.0 } else { 0.0 }, 0.14, 0.16);
     p.text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if enabled { TEXT } else { mix(MUTED, col_bg(), 0.55) });
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -296,51 +297,121 @@ fn win_btn(ui: &mut Ui, kind: u8) -> egui::Response {
     resp
 }
 
-/// Dock button: grows slightly and glows while hovered.
+/// Highlight pill that slides between dock buttons. The edge it travels toward leads and the other edge
+/// trails, so the pill stretches while it moves and then settles. `None` target = no dock button is active
+/// (the pill fades out in place). Returns the current rect and opacity, or `None` once fully faded.
+fn dock_indicator(ctx: &egui::Context, target: Option<Rect>, variant: u8) -> Option<(Rect, f32)> {
+    let id = egui::Id::new(("dock_indicator", variant));
+    let alpha = ctx.animate_bool_with_time(id.with("alpha"), target.is_some(), 0.18);
+    let cur: Option<[f32; 4]> = ctx.data(|d| d.get_temp(id));
+    let t = match (target, cur) {
+        (Some(r), _) => [r.left(), r.top(), r.right(), r.bottom()],
+        (None, Some(c)) => c,
+        (None, None) => return None,
+    };
+    let mut c = cur.unwrap_or(t);
+    let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+    let step = |speed: f32| 1.0 - (-speed * dt).exp();
+    let (fast, slow) = (30.0_f32, 9.0_f32);
+    let still = (t[0] - c[0]).abs() < 0.5 && (t[2] - c[2]).abs() < 0.5;
+    let right = t[0] + t[2] > c[0] + c[2];
+    let (kl, kr) = if still {
+        (fast, fast)
+    } else if right {
+        (slow, fast)
+    } else {
+        (fast, slow)
+    };
+    c[0] += (t[0] - c[0]) * step(kl);
+    c[2] += (t[2] - c[2]) * step(kr);
+    c[1] += (t[1] - c[1]) * step(fast);
+    c[3] += (t[3] - c[3]) * step(fast);
+    if (0..4).all(|i| (t[i] - c[i]).abs() < 0.3) {
+        c = t;
+    } else {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| d.insert_temp(id, c));
+    if alpha <= 0.0 {
+        return None;
+    }
+    Some((Rect::from_min_max(egui::pos2(c[0], c[1]), egui::pos2(c[2], c[3])), alpha))
+}
+
+/// Paints the sliding highlight: accent glow, shadow and the gradient button body.
+fn paint_dock_pill(ui: &Ui, rect: Rect, radius: f32, alpha: f32) {
+    let mut p = ui.painter().clone();
+    p.multiply_opacity(alpha);
+    for i in 1..=6 {
+        let e = i as f32 * 2.0;
+        p.rect_filled(rect.expand(e), CornerRadius::from(radius + e), col_accent().gamma_multiply(0.07 * (7 - i) as f32 / 6.0));
+    }
+    theme::glass_shadow(&p, rect, radius, 1.0);
+    theme::paint_button(&p, rect, radius, col_accent(), 0.0);
+}
+
+/// Body rect of a dock button at rest (the sliding highlight uses this as its target).
+fn dock_body(rect: Rect) -> Rect {
+    if theme::dock_variant() == 1 {
+        Rect::from_center_size(rect.center(), vec2(rect.width(), rect.height().min(50.0)))
+    } else {
+        Rect::from_center_size(rect.center(), rect.size() - vec2(12.0, 8.0))
+    }
+}
+
+/// Draws the sliding highlight behind the active one of `rects` (call before the buttons).
+fn dock_highlight(ui: &Ui, rects: &[(Rect, bool)]) {
+    let target = rects.iter().find(|(_, on)| *on).map(|(r, _)| dock_body(*r));
+    let variant = theme::dock_variant();
+    if let Some((r, alpha)) = dock_indicator(ui.ctx(), target, variant) {
+        paint_dock_pill(ui, r, if variant == 1 { 14.0 } else { 16.0 }, alpha);
+    }
+}
+
+/// Dock button: grows slightly and glows while hovered. The active button has no body of its own: the
+/// sliding highlight (`dock_highlight`) sits behind it and its text colour fades to match.
 fn dock_btn(ui: &mut Ui, rect: Rect, icon: &str, label: &str, active: bool) -> egui::Response {
     let size = rect.size();
     let resp = ui.allocate_rect(rect, Sense::click());
     let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    // 0..1: how selected the button is; text colour follows the highlight as it arrives or leaves.
+    let a = ui.ctx().animate_bool_with_time(resp.id.with("active"), active, 0.22);
+    let fg = mix(TEXT, col_on_accent(), a);
     if theme::dock_variant() == 1 {
-        // Variant 1: icon over label; active = solid accent pill, hover = soft highlight.
-        let body = Rect::from_center_size(rect.center(), vec2(size.x, size.y.min(50.0)));
+        // Variant 1: icon over label; hover = soft highlight.
+        let body = dock_body(rect);
         let p = ui.painter();
-        if active {
-            for i in 1..=4 {
-                let e = i as f32 * 2.0;
-                p.rect_filled(body.expand(e), CornerRadius::from(14.0 + e), col_accent().gamma_multiply(0.07 * (5 - i) as f32 / 4.0));
-            }
-            theme::paint_button(p, body, 14.0, col_accent(), t);
-        } else if t > 0.0 {
-            p.rect_filled(body, CornerRadius::same(14), Color32::from_white_alpha((24.0 * t) as u8));
+        if t > 0.0 && a < 1.0 {
+            p.rect_filled(body, CornerRadius::same(14), Color32::from_white_alpha((24.0 * t * (1.0 - a)) as u8));
         }
-        let fg = if active { col_on_accent() } else { TEXT };
         let c = body.center();
         p.text(egui::pos2(c.x, c.y - 9.0), Align2::CENTER_CENTER, icon, FontId::proportional(22.0), fg);
         p.text(egui::pos2(c.x, c.y + 14.0), Align2::CENTER_CENTER, label, FontId::proportional(12.0), fg);
         return resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
-    let body = Rect::from_center_size(rect.center(), (size - vec2(12.0, 8.0)) * (1.0 + 0.12 * t));
+    let lift = t * (1.0 - a);
+    let body = Rect::from_center_size(rect.center(), (size - vec2(12.0, 8.0)) * (1.0 + 0.12 * lift));
     let p = ui.painter();
-    let glow = if active { t.max(0.55) } else { t };
-    if glow > 0.0 {
+    if lift > 0.0 {
         for i in 1..=6 {
             let e = i as f32 * 2.0;
-            p.rect_filled(body.expand(e), CornerRadius::from(16.0 + e), col_accent().gamma_multiply(0.08 * glow * (7 - i) as f32 / 6.0));
+            p.rect_filled(body.expand(e), CornerRadius::from(16.0 + e), col_accent().gamma_multiply(0.08 * lift * (7 - i) as f32 / 6.0));
         }
     }
-    if active {
-        theme::glass_shadow(p, body, 16.0, 1.0);
-        theme::paint_button(p, body, 16.0, col_accent(), t);
-    } else if theme::glass() {
-        theme::paint_glass(ui, body, theme::GlassKind::Card, 16.0);
-    } else {
-        gradient_rrect(p, body, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
+    if a < 0.98 {
+        if theme::glass() {
+            if a < 0.5 {
+                theme::paint_glass(ui, body, theme::GlassKind::Card, 16.0);
+            }
+        } else {
+            let mut pp = p.clone();
+            pp.multiply_opacity(1.0 - a);
+            gradient_rrect(&pp, body, 16.0, mix(col_card(), col_card_hover(), 0.4 + 0.6 * t), mix(col_card(), col_bg(), 0.3));
+        }
     }
-    if t > 0.0 && !active {
-        p.rect_stroke(body, CornerRadius::same(16), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)), egui::StrokeKind::Inside);
+    if lift > 0.0 {
+        p.rect_stroke(body, CornerRadius::same(16), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * lift)), egui::StrokeKind::Inside);
     }
-    let fg = if active { col_on_accent() } else { TEXT };
     let c = body.center();
     p.text(egui::pos2(c.x, c.y - body.height() * 0.13), Align2::CENTER_CENTER, icon, FontId::proportional(body.height() * 0.42), fg);
     p.text(egui::pos2(c.x, body.bottom() - body.height() * 0.2), Align2::CENTER_CENTER, label, FontId::proportional(if size.x > 125.0 { 13.0 } else { 11.0 }), fg);
@@ -364,7 +435,7 @@ fn chip(ui: &mut Ui, selected: bool, text: &str) -> egui::Response {
     if selected {
         theme::paint_button(ui.painter(), rect, 14.0, col_accent(), t);
     } else {
-        ui.painter().rect_filled(rect, CornerRadius::same(14), mix(col_card(), col_card_hover(), t));
+        theme::paint_button_ex(ui.painter(), rect, 14.0, mix(col_card_hover(), col_card(), 0.35), t, 0.14, 0.16);
     }
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -482,34 +553,35 @@ fn content_row(
     let title = meta.as_ref().map(|m| m.name.clone()).unwrap_or_else(|| file.to_string());
     let desc = meta.as_ref().map(|m| m.desc.clone()).unwrap_or_default();
     let mut act = 0u8;
+    // Every row has the same fixed geometry: icon | text (one title line, one description line) | Details | remove.
+    // The column widths are exact, so rows line up whatever the text length.
+    const ROW_H: f32 = 44.0;
+    const GAP: f32 = 12.0;
+    const DETAILS_W: f32 = 78.0;
+    const REMOVE_W: f32 = 34.0;
     theme::card_frame(ui, 12.0, 12, |ui| {
-            ui.set_width(ui.available_width());
-            let text_w = (ui.available_width() - 44.0 - 30.0 - 64.0 - 14.0 * 3.0 - 4.0).max(120.0);
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                icon_box(ui, tex.as_ref(), &title, 44.0);
-                ui.allocate_ui_with_layout(vec2(text_w, 44.0), Layout::top_down(Align::LEFT), |ui| {
+            let full = ui.available_width();
+            ui.set_width(full);
+            let text_w = (full - ROW_H - DETAILS_W - REMOVE_W - GAP * 3.0).max(80.0);
+            ui.allocate_ui_with_layout(vec2(full, ROW_H), Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                icon_box(ui, tex.as_ref(), &title, ROW_H);
+                ui.allocate_ui_with_layout(vec2(text_w, ROW_H), Layout::top_down(Align::LEFT).with_main_align(Align::Center), |ui| {
                     ui.set_width(text_w);
-                    let cols = (text_w / 7.5) as usize;
-                    let t = ui.add(egui::Label::new(RichText::new(ellipsize(&title, cols)).size(15.0).color(TEXT)).sense(Sense::click()));
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    let t = ui.add(egui::Label::new(RichText::new(&title).size(15.0).color(TEXT)).truncate().sense(Sense::click()));
                     if t.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("View details").clicked() {
                         act = 2;
                     }
                     let sub = if desc.is_empty() { file.to_string() } else { desc.clone() };
-                    ui.label(RichText::new(ellipsize(&sub, cols * 2)).size(12.5).color(MUTED));
+                    ui.add(egui::Label::new(RichText::new(sub).size(12.5).color(MUTED)).truncate());
                 });
-                ui.vertical(|ui| {
-                    ui.add_space(6.0);
-                    if crate::theme::button(ui, "✖", crate::theme::BtnKind::DangerSoft, true, vec2(30.0, 30.0), 14.0).on_hover_text("Remove").clicked() {
-                        act = 1;
-                    }
-                });
-                ui.vertical(|ui| {
-                    ui.add_space(6.0);
-                    if crate::theme::button(ui, "Details", crate::theme::BtnKind::Soft, true, vec2(64.0, 30.0), 13.0).clicked() {
-                        act = 2;
-                    }
-                });
+                if crate::theme::button(ui, "Details", crate::theme::BtnKind::Soft, true, vec2(DETAILS_W, 30.0), 13.0).clicked() {
+                    act = 2;
+                }
+                if crate::theme::button(ui, "✖", crate::theme::BtnKind::DangerSoft, true, vec2(REMOVE_W, 30.0), 14.0).on_hover_text("Remove").clicked() {
+                    act = 1;
+                }
             });
         });
     act
@@ -599,6 +671,7 @@ impl App {
             loader_key: (0, String::new()),
             loader_list: Arc::new(Mutex::new(None)),
             settings_open: false,
+            inst_tab: 0,
             logs: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(Mutex::new(HashMap::new())),
             auth: Arc::new(Mutex::new(auth::Auth::Idle)),
@@ -1089,11 +1162,11 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!m));
                 }
                 ui.horizontal_centered(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-                    gradient_rrect(ui.painter(), r, 9.0, col_accent(), col_accent_dim());
-                    ui.painter().text(r.center(), Align2::CENTER_CENTER, "L", FontId::proportional(20.0), col_on_accent());
+                    let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
+                    let logo = icons::app_logo(ctx);
+                    ui.painter().image(logo.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                     if wide {
-                        ui.label(RichText::new("LightLauncher").size(20.0).strong().color(TEXT));
+                        ui.label(RichText::new("EmeraldLauncher").size(20.0).strong().color(TEXT));
                     }
                     ui.add_space(8.0);
                     if circ_btn(ui, "‹", can_back).clicked() && can_back {
@@ -1227,7 +1300,7 @@ impl App {
                     if bar.width() > 980.0 {
                         let lbl = Rect::from_min_size(egui::pos2(x, cy - 17.0), vec2(108.0, 34.0));
                         let p = ui.painter();
-                        p.rect_filled(lbl, CornerRadius::same(12), col_card());
+                        gradient_rrect(p, lbl, 12.0, mix(col_card(), col_card_hover(), 0.5), mix(col_card(), col_bg(), 0.3));
                         p.rect_stroke(lbl, CornerRadius::same(12), Stroke::new(1.0, col_card_hover()), egui::StrokeKind::Inside);
                         p.text(lbl.center(), Align2::CENTER_CENTER, "Instance:", FontId::proportional(13.0), TEXT);
                         x += 108.0 + 8.0;
@@ -1242,7 +1315,7 @@ impl App {
                     if theme::glass() {
                         theme::paint_glass(ui, sr, theme::GlassKind::Card, 12.0);
                     } else {
-                        p.rect_filled(sr, CornerRadius::same(12), col_card());
+                        gradient_rrect(p, sr, 12.0, mix(col_card(), col_card_hover(), 0.5), mix(col_card(), col_bg(), 0.3));
                     }
                     p.rect_stroke(sr, CornerRadius::same(12), Stroke::new(1.0, mix(col_card_hover(), acc, 0.7 * t)), egui::StrokeKind::Inside);
                     // keep the name clear of the dropdown arrow
@@ -1257,8 +1330,8 @@ impl App {
                         toggle = true;
                     }
                     // play / stop
-                    let br = Rect::from_min_size(egui::pos2(x, cy - 23.0), vec2(108.0, 46.0));
-                    x += 108.0 + 34.0;
+                    let br = Rect::from_min_size(egui::pos2(x, cy - 25.0), vec2(132.0, 50.0));
+                    x += 132.0 + 34.0;
                     let bresp = ui.allocate_rect(br, Sense::click());
                     let bt = ui.ctx().animate_bool_with_time(bresp.id, bresp.hovered(), 0.12);
                     let p = ui.painter();
@@ -1274,7 +1347,7 @@ impl App {
                         gradient_rrect(p, br, 12.0, col_card_hover(), col_card());
                     }
                     let on = if is_running { Color32::WHITE } else { col_on_accent() };
-                    p.text(br.center(), Align2::CENTER_CENTER, if is_running { "⏹ Stop" } else { "▶ Play" }, FontId::proportional(17.0), on);
+                    p.text(br.center(), Align2::CENTER_CENTER, if is_running { "⏹ Stop" } else { "▶ Play" }, FontId::proportional(19.0), on);
                     if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && sel_id.is_some() {
                         if is_running {
                             stop = true;
@@ -1287,6 +1360,12 @@ impl App {
                     };
                     divider(ui, x);
                     x += 34.0;
+                    {
+                        let rh = Rect::from_min_size(egui::pos2(x, cy - 26.0), vec2(84.0, 52.0));
+                        let rd = Rect::from_min_size(egui::pos2(x + 84.0 + 6.0, cy - 26.0), vec2(120.0, 52.0));
+                        let ri = Rect::from_min_size(egui::pos2(x + 84.0 + 6.0 + 120.0 + 24.0 + 12.0, cy - 26.0), vec2(100.0, 52.0));
+                        dock_highlight(ui, &[(rh, acts[1]), (rd, acts[0]), (ri, acts[2])]);
+                    }
                     for (icon, label, active, v, w, gap) in [
                         ("🏠", "Home", acts[1], View::Home, 84.0, 6.0),
                         ("🔍", "Discover", acts[0], View::Discover, 120.0, 24.0),
@@ -1307,15 +1386,16 @@ impl App {
         } else {
         egui::Area::new(egui::Id::new("dock_area"))
             .order(Order::Foreground)
-            .fixed_pos(egui::pos2(sc.center().x - 371.0, sc.bottom() - 62.0 - 44.0))
+            .fixed_pos(egui::pos2(sc.center().x - 391.0, sc.bottom() - 62.0 - 44.0))
             .show(ctx, |ui| {
                 let c = egui::pos2(sc.center().x, sc.bottom() - 62.0);
                 let home = Rect::from_center_size(c, vec2(130.0, 88.0));
-                let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 28.0, c.y), vec2(56.0, 52.0));
-                let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 52.0));
+                let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 38.0, c.y), vec2(76.0, 58.0));
+                let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 58.0));
                 let disc = Rect::from_center_size(egui::pos2(home.right() + 12.0 + 60.0, c.y), vec2(120.0, 66.0));
                 let inst = Rect::from_center_size(egui::pos2(disc.right() + 6.0 + 60.0, c.y), vec2(120.0, 66.0));
                 sel_rect = sr;
+                dock_highlight(ui, &[(disc, acts[0]), (home, acts[1]), (inst, acts[2])]);
                 for (icon, label, active, v, rect) in [
                     ("🔍", "Discover", acts[0], View::Discover, disc),
                     ("🏠", "Home", acts[1], View::Home, home),
@@ -1337,8 +1417,8 @@ impl App {
                 p.rect_stroke(sr, CornerRadius::same(16), Stroke::new(1.0, col_accent().gamma_multiply(0.6 * t)), egui::StrokeKind::Inside);
                 draw_loader_icon(p, ctx, &sel_loader, Rect::from_center_size(sr.left_center() + vec2(30.0, 0.0), vec2(30.0, 30.0)));
                 let sub = if sel_sub.is_empty() { "INSTANCE".to_string() } else { sel_sub.clone() };
-                p.text(sr.left_top() + vec2(54.0, 15.0), Align2::LEFT_CENTER, sub, FontId::proportional(10.5), MUTED);
-                p.text(sr.left_top() + vec2(54.0, 35.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
+                p.text(sr.left_top() + vec2(54.0, 18.0), Align2::LEFT_CENTER, sub, FontId::proportional(10.5), MUTED);
+                p.text(sr.left_top() + vec2(54.0, 39.0), Align2::LEFT_CENTER, &sel_name, FontId::proportional(14.0), TEXT);
                 let ac = sr.right_center() - vec2(20.0, 0.0);
                 p.add(egui::Shape::convex_polygon(vec![ac + vec2(-6.0, 3.0), ac + vec2(6.0, 3.0), ac + vec2(0.0, -4.0)], MUTED, Stroke::NONE));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -1359,7 +1439,7 @@ impl App {
                 } else {
                     gradient_rrect(p, bb, 16.0, col_card_hover(), col_card());
                 }
-                p.text(bb.center(), Align2::CENTER_CENTER, if is_running { "⏹" } else { "▶" }, FontId::proportional(24.0), if is_running { Color32::WHITE } else { col_on_accent() });
+                p.text(bb.center(), Align2::CENTER_CENTER, if is_running { "⏹" } else { "▶" }, FontId::proportional(30.0), if is_running { Color32::WHITE } else { col_on_accent() });
                 if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if is_running { "Stop" } else { "Start" }).clicked() && sel_id.is_some() {
                     if is_running {
                         stop = true;
@@ -1372,6 +1452,9 @@ impl App {
         if toggle {
             self.dock_menu = !self.dock_menu;
         }
+        if self.app_settings_open {
+            self.dock_menu = false;
+        }
         if self.dock_menu {
             let mut pick: Option<String> = None;
             let area = egui::Area::new(egui::Id::new("dock_inst_menu"))
@@ -1380,19 +1463,24 @@ impl App {
                 .pivot(Align2::LEFT_BOTTOM)
                 .show(ctx, |ui| {
                     theme::surface_frame(ui, theme::GlassKind::Modal, 12.0, 8, |ui| {
-                        ui.set_min_width(240.0);
+                        // Same width as the selector it opens from.
+                        ui.set_width((sel_rect.width() - 16.0).max(200.0));
                         if self.instances.is_empty() {
                             ui.label(RichText::new("No instances yet").color(MUTED));
                         }
-                        ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        ScrollArea::vertical().max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
                             for inst in &self.instances {
                                 let sel = sel_id.as_deref() == Some(inst.id.as_str());
-                                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width().max(230.0), 42.0), Sense::click());
+                                let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
                                 if sel || r.hovered() {
-                                    ui.painter().rect_filled(rect, CornerRadius::same(10), if sel { col_accent().gamma_multiply(0.22) } else { Color32::from_white_alpha(22) });
+                                    if sel {
+                                        gradient_rrect(ui.painter(), rect, 10.0, col_accent().gamma_multiply(0.34), col_accent().gamma_multiply(0.14));
+                                    } else {
+                                        ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::from_white_alpha(22));
+                                    }
                                 }
                                 draw_loader_icon(ui.painter(), ctx, &inst.loader, Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), vec2(26.0, 26.0)));
-                                ui.painter().text(rect.left_center() + vec2(44.0, -8.0), Align2::LEFT_CENTER, ellipsize(&inst.name, 24), FontId::proportional(14.0), TEXT);
+                                ui.painter().text(rect.left_center() + vec2(44.0, -8.0), Align2::LEFT_CENTER, ellipsize(&inst.name, 20), FontId::proportional(14.0), TEXT);
                                 ui.painter().text(rect.left_center() + vec2(44.0, 10.0), Align2::LEFT_CENTER, loader_sub(inst), FontId::proportional(11.0), MUTED);
                                 if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                     pick = Some(inst.id.clone());
@@ -1549,14 +1637,14 @@ impl App {
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if crate::theme::button(ui, "⚙", crate::theme::BtnKind::Soft, true, vec2(40.0, 38.0), 16.0).on_hover_text("Instance settings").clicked() {
+                if crate::theme::button(ui, "⚙", crate::theme::BtnKind::Soft, true, vec2(46.0, 46.0), 18.0).on_hover_text("Instance settings").clicked() {
                     settings = true;
                 }
                 if is_running {
-                    if crate::theme::button(ui, "⏹  Stop", crate::theme::BtnKind::Danger, true, vec2(0.0, 38.0), 16.0).clicked() {
+                    if crate::theme::button(ui, "⏹  Stop", crate::theme::BtnKind::Danger, true, vec2(140.0, 46.0), 18.0).clicked() {
                         stop = true;
                     }
-                } else if accent_button(ui, "▶  Play").clicked() {
+                } else if crate::theme::button(ui, "▶  Play", crate::theme::BtnKind::Primary, true, vec2(140.0, 46.0), 18.0).clicked() {
                     play = true;
                 }
             });
@@ -2062,6 +2150,7 @@ impl App {
                 modpack_version: String::new(),
                 max_ram: 2048,
                 java: "java".into(),
+                extra: Default::default(),
             };
             let id = inst.id.clone();
             let _ = std::fs::create_dir_all(store::instance_dir(&id).join("mods"));
@@ -2084,6 +2173,8 @@ impl App {
         }
     }
 
+    /// Instance settings (tabs modelled on the Modrinth app): General, Installation, Window,
+    /// Java and memory, Launch hooks.
     fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
             return;
@@ -2096,21 +2187,164 @@ impl App {
             self.settings_open = false;
             return;
         };
-        let (mut open, mut delete, mut changed) = (true, false, false);
-        theme::glass_window(ctx, "Instance settings", Some(340.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
-                ui.set_width(340.0);
-                let inst = &mut self.instances[idx];
-                ui.label("Name");
-                changed |= ui.add(egui::TextEdit::singleline(&mut inst.name).desired_width(f32::INFINITY)).changed();
-                ui.label("Max RAM (MB)");
-                changed |= ui.add(egui::DragValue::new(&mut inst.max_ram).range(512..=32768).speed(64)).changed();
-                ui.label("Java path (java = auto-download)");
-                changed |= ui.add(egui::TextEdit::singleline(&mut inst.java).desired_width(f32::INFINITY)).changed();
-                ui.add_space(6.0);
-                if crate::theme::button(ui, "Delete instance", crate::theme::BtnKind::DangerSoft, true, vec2(0.0, 30.0), 14.0).clicked() {
-                    delete = true;
+        const TABS: [&str; 5] = ["General", "Installation", "Window", "Java and memory", "Launch hooks"];
+        const W: f32 = 520.0;
+        let (mut open, mut delete, mut changed, mut duplicate) = (true, false, false, false);
+        let mut tab = self.inst_tab.min(TABS.len() as u8 - 1);
+        let running = self.running.lock().unwrap().contains_key(&id);
+        theme::glass_window(ctx, "Instance settings", Some(W), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
+            ui.set_width(W);
+            let inst = &mut self.instances[idx];
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for (i, t) in TABS.iter().enumerate() {
+                    if chip(ui, tab == i as u8, t).clicked() {
+                        tab = i as u8;
+                    }
                 }
             });
+            ui.separator();
+            let hint = |ui: &mut Ui, t: &str| {
+                ui.label(RichText::new(t).size(12.5).color(MUTED));
+            };
+            let head = |ui: &mut Ui, t: &str| {
+                ui.label(RichText::new(t).size(15.0).strong().color(TEXT));
+            };
+            let wide = |s: &mut String| egui::TextEdit::singleline(s).desired_width(f32::INFINITY);
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                match tab {
+                    0 => {
+                        head(ui, "Name");
+                        changed |= ui.add(wide(&mut inst.name)).changed();
+                        ui.add_space(4.0);
+                        head(ui, "Instance folder");
+                        hint(ui, &store::instance_dir(&inst.id).display().to_string());
+                        if crate::theme::btn(ui, "Open folder").clicked() {
+                            store::open_folder(&store::instance_dir(&inst.id));
+                        }
+                        ui.add_space(4.0);
+                        head(ui, "Duplicate instance");
+                        hint(ui, "Creates a copy with all files, mods and worlds. It is not linked to the original.");
+                        if crate::theme::button(ui, "Duplicate", crate::theme::BtnKind::Soft, !running, vec2(0.0, 30.0), 14.0).clicked() {
+                            duplicate = true;
+                        }
+                        ui.add_space(4.0);
+                        head(ui, "Delete instance");
+                        hint(ui, "Permanently deletes the instance and everything in it. This cannot be undone.");
+                        let confirm_id = egui::Id::new(("delete_confirm", &inst.id));
+                        let armed = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+                        let label = if armed { "Click again to delete" } else { "Delete instance" };
+                        if crate::theme::button(ui, label, crate::theme::BtnKind::DangerSoft, !running, vec2(0.0, 30.0), 14.0).clicked() {
+                            if armed {
+                                delete = true;
+                            } else {
+                                ui.data_mut(|d| d.insert_temp(confirm_id, true));
+                            }
+                        }
+                        if running {
+                            hint(ui, "Stop the instance to duplicate or delete it.");
+                        }
+                    }
+                    1 => {
+                        head(ui, "Platform");
+                        ui.label(loader::label(&inst.loader));
+                        head(ui, "Game version");
+                        ui.label(format!("{} {}", kind_label(&inst.kind), inst.version));
+                        if inst.loader != "vanilla" {
+                            head(ui, "Loader version");
+                            let state = if loader::installed(&inst.loader, &inst.version, &inst.loader_version).is_some() { "installed" } else { "not installed" };
+                            ui.label(format!("{}  •  {state}", inst.loader_version));
+                        }
+                        if !inst.modpack_id.is_empty() {
+                            head(ui, "Modpack");
+                            ui.label(format!("{}  •  version {}", inst.modpack_id, inst.modpack_version));
+                            hint(ui, "Update it from the instance page.");
+                        }
+                        ui.add_space(4.0);
+                        hint(ui, "The game version and loader are fixed when an instance is created. Create a new instance to change them.");
+                        if crate::theme::btn(ui, "Open mods folder").clicked() {
+                            store::open_folder(&store::instance_dir(&inst.id).join("mods"));
+                        }
+                    }
+                    2 => {
+                        head(ui, "Fullscreen");
+                        hint(ui, "Start the game in fullscreen (--fullscreen).");
+                        changed |= ui.checkbox(&mut inst.extra.fullscreen, "Launch in fullscreen").changed();
+                        ui.add_space(4.0);
+                        head(ui, "Window size");
+                        hint(ui, "Width and height of the game window. 0 keeps the game default.");
+                        ui.add_enabled_ui(!inst.extra.fullscreen, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Width");
+                                changed |= ui.add(egui::DragValue::new(&mut inst.extra.width).range(0..=7680).speed(10)).changed();
+                                ui.label("Height");
+                                changed |= ui.add(egui::DragValue::new(&mut inst.extra.height).range(0..=4320).speed(10)).changed();
+                            });
+                        });
+                        if crate::theme::btn(ui, "Reset to default").clicked() {
+                            inst.extra.fullscreen = false;
+                            inst.extra.width = 0;
+                            inst.extra.height = 0;
+                            changed = true;
+                        }
+                    }
+                    3 => {
+                        head(ui, "Java executable");
+                        hint(ui, "\"java\" downloads and uses the right runtime automatically.");
+                        ui.horizontal(|ui| {
+                            changed |= ui.add(egui::TextEdit::singleline(&mut inst.java).desired_width(300.0)).changed();
+                            if crate::theme::btn(ui, "Browse").clicked() {
+                                if let Some(p) = rfd::FileDialog::new().set_title("Select java executable").pick_file() {
+                                    inst.java = p.display().to_string();
+                                    changed = true;
+                                }
+                            }
+                            if crate::theme::btn(ui, "Auto").clicked() {
+                                inst.java = "java".into();
+                                changed = true;
+                            }
+                        });
+                        ui.add_space(4.0);
+                        head(ui, "Memory allocated");
+                        hint(ui, "Maximum heap size (-Xmx).");
+                        changed |= ui.add(egui::Slider::new(&mut inst.max_ram, 512..=16384).step_by(256.0).suffix(" MB")).changed();
+                        ui.add_space(4.0);
+                        head(ui, "Java arguments");
+                        hint(ui, "Extra JVM arguments, separated by spaces.");
+                        changed |= ui.add(wide(&mut inst.extra.java_args).hint_text("-XX:+UseG1GC -Dfoo=bar")).changed();
+                        ui.add_space(4.0);
+                        head(ui, "Environment variables");
+                        hint(ui, "One KEY=VALUE per line.");
+                        changed |= ui.add(egui::TextEdit::multiline(&mut inst.extra.env_vars).desired_width(f32::INFINITY).desired_rows(3).hint_text("KEY=VALUE")).changed();
+                    }
+                    _ => {
+                        head(ui, "Pre-launch");
+                        hint(ui, "Runs before the game starts. If it fails, the launch is cancelled.");
+                        changed |= ui.add(wide(&mut inst.extra.pre_launch).hint_text("echo starting")).changed();
+                        ui.add_space(4.0);
+                        head(ui, "Wrapper");
+                        hint(ui, "Command the java command is wrapped in, e.g. gamemoderun.");
+                        changed |= ui.add(wide(&mut inst.extra.wrapper).hint_text("gamemoderun")).changed();
+                        ui.add_space(4.0);
+                        head(ui, "Post-exit");
+                        hint(ui, "Runs after the game closes.");
+                        changed |= ui.add(wide(&mut inst.extra.post_exit).hint_text("echo done")).changed();
+                        ui.add_space(4.0);
+                        hint(ui, "Hooks run in the instance folder with INST_ID, INST_NAME, INST_DIR and INST_MC_VER set.");
+                    }
+                }
+            });
+        });
+        self.inst_tab = tab;
+        if duplicate {
+            let mut copy = self.instances[idx].clone();
+            copy.name = format!("{} (copy)", copy.name);
+            copy.id = store::new_id(&copy.name);
+            let _ = store::copy_dir_all(&store::instance_dir(&id), &store::instance_dir(&copy.id));
+            self.instances.push(copy);
+            changed = true;
+        }
         if changed {
             store::save(&self.instances);
         }

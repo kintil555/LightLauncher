@@ -335,20 +335,41 @@ pub fn surface_frame<R>(ui: &mut egui::Ui, kind: GlassKind, radius: f32, margin:
     if glass() {
         egui_glass::Glass::new(glass_style(kind, radius)).inner_margin(egui::Margin::same(margin)).preserve_theme(true).show(ui, add).inner
     } else {
-        let fill = if kind == GlassKind::Card { col_card() } else { col_panel() };
-        egui::Frame::NONE
-            .fill(fill)
+        // Flat look gets the same diagonal gradient as the buttons: lighter top-left, slightly darker and
+        // accent-tinted bottom-right. The shape is reserved first (below the frame stroke and content) and
+        // filled once the final size is known.
+        let base = if kind == GlassKind::Card { col_card() } else { col_panel() };
+        let c0 = lerp(base, Color32::WHITE, 0.05);
+        let c1 = lerp(lerp(base, col_bg(), 0.35), col_accent(), 0.07);
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let out = egui::Frame::NONE
             .stroke(Stroke::new(1.0, lerp(col_card(), col_card_hover(), 0.7)))
             .corner_radius(CornerRadius::from(radius))
             .inner_margin(egui::Margin::same(margin))
-            .show(ui, add)
-            .inner
+            .show(ui, add);
+        ui.painter().set(slot, crate::skinview::gradient_rrect_shape(out.response.rect, radius, c0, c1));
+        out.inner
     }
 }
 
 /// A card on a page.
 pub fn card_frame<R>(ui: &mut egui::Ui, radius: f32, margin: i8, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     surface_frame(ui, GlassKind::Card, radius, margin, add)
+}
+
+/// Dark dim layer behind a modal. Drawn in the Foreground order (above the dock) and raised every frame, so
+/// every popup dims the whole app the same way. Returns true when the dim area was clicked.
+pub fn scrim(ctx: &egui::Context, key: impl std::hash::Hash) -> bool {
+    let id = egui::Id::new(("scrim", key));
+    let screen = ctx.content_rect();
+    let mut clicked = false;
+    egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+        let r = ui.allocate_response(screen.size(), egui::Sense::click());
+        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(160));
+        clicked = r.clicked();
+    });
+    ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, id));
+    clicked
 }
 
 /// A modal window. In glass mode the whole window (title row included) is one frosted plate; otherwise a normal
@@ -362,7 +383,22 @@ pub fn glass_window<R>(
     offset: [f32; 2],
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
-    let mut win = egui::Window::new(title).collapsible(false).resizable(false).anchor(anchor, offset);
+    // Centered windows are modals: dimmed backdrop, click outside or Esc closes, always above the dock.
+    let modal = anchor == egui::Align2::CENTER_CENTER;
+    let win_id = egui::Id::new(("glass_window", title));
+    let mut open = open;
+    let mut win = egui::Window::new(title).id(win_id).collapsible(false).resizable(false).anchor(anchor, offset);
+    if modal {
+        let dismissed = scrim(ctx, ("glass_window", title)) || (open.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)));
+        if dismissed {
+            if let Some(o) = open.as_deref_mut() {
+                *o = false;
+                return None;
+            }
+        }
+        win = win.order(egui::Order::Foreground);
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, win_id));
+    }
     if !glass() {
         if let Some(o) = open {
             win = win.open(o);

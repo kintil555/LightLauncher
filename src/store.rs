@@ -11,6 +11,34 @@ fn d_ram() -> u32 {
     2048
 }
 
+/// Per-instance launch options (Instance settings > Window / Java / Launch hooks). Flattened into the
+/// instance JSON, so older instances.json files load with every option at its default.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct LaunchOpts {
+    /// Extra JVM arguments, space separated (added after -Xmx).
+    #[serde(default)]
+    pub java_args: String,
+    /// Environment variables, one `KEY=VALUE` per line.
+    #[serde(default)]
+    pub env_vars: String,
+    #[serde(default)]
+    pub fullscreen: bool,
+    /// Game window size; 0 = game default.
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    /// Shell command run before the game starts (a non-zero exit cancels the launch).
+    #[serde(default)]
+    pub pre_launch: String,
+    /// Command prefix the java command is wrapped in (e.g. `gamemoderun`).
+    #[serde(default)]
+    pub wrapper: String,
+    /// Shell command run after the game exits.
+    #[serde(default)]
+    pub post_exit: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Instance {
     pub id: String,
@@ -29,16 +57,44 @@ pub struct Instance {
     pub max_ram: u32,
     #[serde(default = "d_java")]
     pub java: String,
+    #[serde(default, flatten)]
+    pub extra: LaunchOpts,
+}
+
+/// Recursively copies a folder (instance duplication).
+pub fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let to = dst.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_dir_all(&e.path(), &to)?;
+        } else {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
 }
 
 /// Default app data folder (used when no custom location is set).
 pub fn default_root() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("LightLauncher")
+    brand_dir(dirs::data_dir())
 }
 
-/// Pointer file that survives moving the data folder: `<config dir>/LightLauncher/location.json`.
+/// `<base>/EmeraldLauncher`. A folder left by the old LightLauncher name is renamed in place on first run
+/// so existing instances, accounts and settings carry over.
+fn brand_dir(base: Option<PathBuf>) -> PathBuf {
+    let base = base.unwrap_or_else(|| PathBuf::from("."));
+    let (new, old) = (base.join("EmeraldLauncher"), base.join("LightLauncher"));
+    if !new.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, &new);
+    }
+    new
+}
+
+/// Pointer file that survives moving the data folder: `<config dir>/EmeraldLauncher/location.json`.
 pub fn pointer_file() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("LightLauncher").join("location.json")
+    brand_dir(dirs::config_dir()).join("location.json")
 }
 
 fn read_pointer() -> Option<PathBuf> {
