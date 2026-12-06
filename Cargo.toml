@@ -16,6 +16,10 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.2"
+minecraft-auth = "0.1.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+tokio = { version = "1", features = ["rt", "time"] }
+url = "2"
 
 [profile.release]
 opt-level = 3
