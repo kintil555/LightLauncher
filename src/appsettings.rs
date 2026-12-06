@@ -557,7 +557,7 @@ impl SettingsUi {
                 let body_h = size.y - 74.0;
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.allocate_ui(vec2(nav_w, body_h), |ui| {
+                    ui.allocate_ui_with_layout(vec2(nav_w, body_h), Layout::top_down(Align::Min), |ui| {
                         ui.set_min_size(vec2(nav_w, body_h));
                         Frame::none().inner_margin(Margin::same(12.0)).show(ui, |ui| {
                             ui.set_width(nav_w - 24.0);
@@ -587,7 +587,7 @@ impl SettingsUi {
                     let (x, y0) = (ui.cursor().min.x, ui.cursor().min.y);
                     ui.painter().vline(x, y0..=y0 + body_h, Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)));
                     let w = size.x - nav_w - 1.0;
-                    ui.allocate_ui(vec2(w, body_h), |ui| {
+                    ui.allocate_ui_with_layout(vec2(w, body_h), Layout::top_down(Align::Min), |ui| {
                         ScrollArea::vertical().auto_shrink([false, false]).max_height(body_h).show(ui, |ui| {
                             Frame::none().inner_margin(Margin::symmetric(20.0, 14.0)).show(ui, |ui| {
                                 ui.set_width(w - 40.0 - 8.0);
@@ -640,7 +640,7 @@ impl SettingsUi {
         let _ = ctx;
         ui.label("Default Java executable");
         ui.horizontal(|ui| {
-            let w = (ui.available_width() - 250.0).max(120.0);
+            let w = (ui.available_width() - 280.0).max(120.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.settings.java_path)
                     .hint_text("Empty = auto (managed runtime per Minecraft version)")
