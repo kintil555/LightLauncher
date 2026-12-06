@@ -1,13 +1,11 @@
 //! Microsoft login (OAuth2 device code flow) -> Xbox Live -> XSTS -> Minecraft services.
-use crate::store;
+use crate::{config, store};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-const BASE: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
-const SCOPE: &str = "XboxLive.signin offline_access";
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Account {
@@ -143,11 +141,12 @@ pub fn ensure_fresh(client_id: &str) -> Result<Option<Account>, String> {
     if a.mc_expires > now() + 120 {
         return Ok(Some(a));
     }
-    let (c, t) = call(ureq::post(&format!("{BASE}/token")).send_form(&[
+    let o = config::oauth();
+    let (c, t) = call(ureq::post(&o.token_url).send_form(&[
         ("client_id", client_id),
         ("grant_type", "refresh_token"),
         ("refresh_token", a.refresh.as_str()),
-        ("scope", SCOPE),
+        ("scope", o.scope.as_str()),
     ]))?;
     if c != 200 {
         return Err("Session expired, sign in again".into());
@@ -178,7 +177,8 @@ pub fn start_login(client_id: String, state: AuthState, slot: AccountSlot, ctx: 
 }
 
 fn flow(cid: &str, state: &AuthState, set: &impl Fn(Auth)) -> Result<Account, String> {
-    let (c, d) = call(ureq::post(&format!("{BASE}/devicecode")).send_form(&[("client_id", cid), ("scope", SCOPE)]))?;
+    let o = config::oauth();
+    let (c, d) = call(ureq::post(&o.device_url).send_form(&[("client_id", cid), ("scope", o.scope.as_str())]))?;
     if c != 200 {
         return Err(d["error_description"].as_str().unwrap_or("device code request failed").to_string());
     }
@@ -198,7 +198,7 @@ fn flow(cid: &str, state: &AuthState, set: &impl Fn(Auth)) -> Result<Account, St
         if now() - start > expires {
             return Err("Code expired, try again".into());
         }
-        let (c, t) = call(ureq::post(&format!("{BASE}/token")).send_form(&[
+        let (c, t) = call(ureq::post(&o.token_url).send_form(&[
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("client_id", cid),
             ("device_code", dc.as_str()),
@@ -273,6 +273,12 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&o).into_owned()
 }
 
+/// Path part (without query) of a request line like `GET /callback?code=x HTTP/1.1`.
+fn request_path(request_line: &str) -> Option<&str> {
+    let target = request_line.split_whitespace().nth(1)?;
+    Some(target.split('?').next().unwrap_or(target))
+}
+
 /// Reads `key` from the query of a request line like `GET /?code=x&state=y HTTP/1.1`.
 fn query_param(request_line: &str, key: &str) -> Option<String> {
     let target = request_line.split_whitespace().nth(1)?;
@@ -303,20 +309,25 @@ pub fn start_login_browser(client_id: String, state: AuthState, slot: AccountSlo
 
 fn flow_browser(cid: &str, state: &AuthState, set: &impl Fn(Auth)) -> Result<Account, String> {
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("cannot open local port: {e}"))?;
+    let o = config::oauth();
+    let rd = config::parse_redirect(&o.redirect_uri)?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", rd.port))
+        .map_err(|e| format!("cannot open local port {}: {e}", rd.port))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let redirect = format!("http://localhost:{port}");
+    let redirect = rd.uri(port);
     let (verifier, challenge) = pkce()?;
     let mut st = [0u8; 16];
     getrandom::getrandom(&mut st).map_err(|e| e.to_string())?;
     let st = b64url(&st);
 
+    let sep = if o.auth_url.contains('?') { '&' } else { '?' };
     let url = format!(
-        "{BASE}/authorize?client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&prompt=select_account",
+        "{}{sep}client_id={}&response_type=code&redirect_uri={}&scope={}&code_challenge={}&code_challenge_method=S256&state={}&prompt=select_account",
+        o.auth_url,
         pct_encode(cid),
         pct_encode(&redirect),
-        pct_encode(SCOPE),
+        pct_encode(&o.scope),
         challenge,
         st
     );
@@ -338,7 +349,8 @@ fn flow_browser(cid: &str, state: &AuthState, set: &impl Fn(Auth)) -> Result<Acc
                 let n = sock.read(&mut buf).unwrap_or(0);
                 let head = String::from_utf8_lossy(&buf[..n]).to_string();
                 let line = head.lines().next().unwrap_or("").to_string();
-                let has_result = query_param(&line, "code").is_some() || query_param(&line, "error").is_some();
+                let has_result = request_path(&line).is_some_and(|p| rd.path_matches(p))
+                    && (query_param(&line, "code").is_some() || query_param(&line, "error").is_some());
                 let body = if has_result {
                     "<html><body style=\"font-family:sans-serif\"><h3>LightLauncher</h3>You can close this tab and return to the launcher.</body></html>"
                 } else {
@@ -371,13 +383,13 @@ fn flow_browser(cid: &str, state: &AuthState, set: &impl Fn(Auth)) -> Result<Acc
     let code = query_param(&request_line, "code").ok_or("no authorization code")?;
 
     set(Auth::Working("Signing in to Xbox / Minecraft…".into()));
-    let (c, t) = call(ureq::post(&format!("{BASE}/token")).send_form(&[
+    let (c, t) = call(ureq::post(&o.token_url).send_form(&[
         ("client_id", cid),
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
         ("redirect_uri", redirect.as_str()),
         ("code_verifier", verifier.as_str()),
-        ("scope", SCOPE),
+        ("scope", o.scope.as_str()),
     ]))?;
     if c != 200 {
         return Err(t["error_description"].as_str().unwrap_or("token exchange failed").to_string());
@@ -414,6 +426,8 @@ mod tests {
         assert_eq!(query_param(l, "state").as_deref(), Some("xyz"));
         assert_eq!(query_param(l, "error"), None);
         assert_eq!(query_param("GET /favicon.ico HTTP/1.1", "code"), None);
+        assert_eq!(request_path("GET /callback?code=x HTTP/1.1"), Some("/callback"));
+        assert_eq!(request_path("GET / HTTP/1.1"), Some("/"));
         assert_eq!(pct_decode("a%2"), "a%2");
         assert_eq!(pct_encode("http://localhost:1"), "http%3A%2F%2Flocalhost%3A1");
     }

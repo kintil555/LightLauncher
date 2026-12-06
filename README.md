@@ -18,6 +18,17 @@ Copy `lightlauncher.config.example.json` to `lightlauncher.config.json` (next to
 | `microsoft_client_id` | Azure Portal -> App registrations | Account window -> Microsoft OAuth Client ID | `LIGHTLAUNCHER_CLIENT_ID` | `LIGHTLAUNCHER_DEFAULT_CLIENT_ID` |
 | `curseforge_api_key` | https://console.curseforge.com | Modpacks page -> CurseForge API key | `LIGHTLAUNCHER_CF_KEY` | `LIGHTLAUNCHER_DEFAULT_CF_KEY` |
 
+Optional OAuth fields (all empty = official Microsoft defaults; resolved `config.json` > `lightlauncher.config.json` > build-time > default):
+
+| Field | Default | Build-time var |
+|---|---|---|
+| `redirect_uri` | `http://localhost` + free port (must be loopback `http://localhost[:port][/path]`, registered on the Azure app) | `LIGHTLAUNCHER_REDIRECT_URI` |
+| `oauth_scope` | `XboxLive.signin offline_access` | `LIGHTLAUNCHER_OAUTH_SCOPE` |
+| `auth_url` | `https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize` | `LIGHTLAUNCHER_AUTH_URL` |
+| `token_url` | `https://login.microsoftonline.com/consumers/oauth2/v2.0/token` | `LIGHTLAUNCHER_TOKEN_URL` |
+
+These apply to browser sign-in, device code and token refresh. The device code endpoint is derived from `token_url` (`.../token` -> `.../devicecode`).
+
 Priority: env var > `config.json` > `lightlauncher.config.json` > legacy `client_id.txt` / `curseforge_key.txt` > build-time default. Code: `src/config.rs`.
 
 Embed like the Modrinth App: `LIGHTLAUNCHER_DEFAULT_CLIENT_ID=<id> cargo build --release` (CI: set repo secrets `LL_CLIENT_ID`, `LL_CF_KEY`). A client ID is public; a CurseForge key embedded in a binary is extractable, so prefer a per-user key for it.
