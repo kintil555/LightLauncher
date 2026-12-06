@@ -1,5 +1,5 @@
 //! Microsoft login via the `minecraft-auth` crate (device code + browser/loopback) -> Xbox -> Minecraft.
-use crate::{config, store};
+use crate::store;
 use eframe::egui;
 use minecraft_auth::java::JavaAuthManager;
 use minecraft_auth::msa::{constants, MsaApplicationConfig, MsaEnvironment};
@@ -154,83 +154,4 @@ pub fn start_login(client_id: String, state: AuthState, slot: AccountSlot, ctx: 
         });
         finish(res, &slot, &set);
     });
-}
-
-pub fn start_login_browser(client_id: String, state: AuthState, slot: AccountSlot, ctx: egui::Context) {
-    *state.lock().unwrap() = Auth::Working("Waiting for browser sign-in…".into());
-    std::thread::spawn(move || {
-        let set = |a: Auth| {
-            *state.lock().unwrap() = a;
-            ctx.request_repaint();
-        };
-        let res = browser(&client_id, &state);
-        finish(res, &slot, &set);
-    });
-}
-
-fn browser(client_id: &str, state: &AuthState) -> Result<(Account, serde_json::Value), String> {
-    let o = config::oauth();
-    let rd = config::parse_redirect(&o.redirect_uri)?;
-    let listener = std::net::TcpListener::bind(("127.0.0.1", rd.port))
-        .map_err(|e| format!("cannot open local port {}: {e}", rd.port))?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let redirect = rd.uri(port);
-    let cfg = app_config(client_id).with_redirect_uri(redirect.clone());
-    let builder = JavaAuthManager::builder(http()?).application_config(cfg);
-    let st = state.clone();
-    run(state, |a| matches!(a, Auth::Working(_)), async move {
-        builder
-            .login_webview(move |url| async move {
-                store::open_url(url.as_str());
-                let target = wait_callback(&listener, &rd, &st).await.map_err(minecraft_auth::Error::Webview)?;
-                url::Url::parse(&format!("http://127.0.0.1:{port}{target}"))
-                    .map_err(|e| minecraft_auth::Error::Webview(e.to_string()))
-            })
-            .await
-            .map_err(|e| e.to_string())
-    })
-}
-
-/// Waits for the loopback redirect; returns its request target (`/path?code=...`).
-async fn wait_callback(l: &std::net::TcpListener, rd: &config::Redirect, state: &AuthState) -> Result<String, String> {
-    use std::io::{Read, Write};
-    let start = std::time::Instant::now();
-    loop {
-        if !matches!(*state.lock().unwrap(), Auth::Working(_)) {
-            return Err("Cancelled".into());
-        }
-        if start.elapsed().as_secs() > 300 {
-            return Err("Browser sign-in timed out, try again".into());
-        }
-        match l.accept() {
-            Ok((mut sock, _)) => {
-                let _ = sock.set_nonblocking(false);
-                let _ = sock.set_read_timeout(Some(Duration::from_secs(5)));
-                let mut buf = [0u8; 4096];
-                let n = sock.read(&mut buf).unwrap_or(0);
-                let head = String::from_utf8_lossy(&buf[..n]).to_string();
-                let line = head.lines().next().unwrap_or("").to_string();
-                let target = line.split_whitespace().nth(1).unwrap_or("/").to_string();
-                let path = target.split('?').next().unwrap_or("/");
-                let has_result = rd.path_matches(path) && (target.contains("code=") || target.contains("error="));
-                let body = if has_result {
-                    "<html><body style=\"font-family:sans-serif\"><h3>LightLauncher</h3>You can close this tab and return to the launcher.</body></html>"
-                } else {
-                    "<html><body></body></html>"
-                };
-                let _ = write!(
-                    sock,
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                if has_result {
-                    return Ok(target);
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => tokio::time::sleep(Duration::from_millis(200)).await,
-            Err(e) => return Err(e.to_string()),
-        }
-    }
 }

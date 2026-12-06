@@ -1195,8 +1195,7 @@ impl App {
             return;
         }
         let mut open = true;
-        let (mut sign_out, mut cancel, mut login, mut login_browser) = (false, false, false, false);
-        let from_env = store::client_id_from_env();
+        let (mut sign_out, mut cancel, mut login) = (false, false, false);
         let acct = self.account.lock().unwrap().clone();
         let st = self.auth.lock().unwrap().clone();
         egui::Window::new("Account")
@@ -1206,43 +1205,6 @@ impl App {
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_width(380.0);
-                ui.label("Microsoft OAuth Client ID");
-                ui.horizontal(|ui| {
-                    let field = egui::TextEdit::singleline(&mut self.client_input)
-                        .id(egui::Id::new("client_id"))
-                        .hint_text("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
-                        .desired_width(300.0);
-                    let mut changed = ui.add_enabled(!from_env, field).changed();
-                    if ui.add_enabled(!from_env, Button::new("Paste")).clicked() {
-                        // Replace the whole value: select all, then paste.
-                        self.client_input.clear();
-                        ui.memory_mut(|m| m.request_focus(egui::Id::new("client_id")));
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-                        changed = false;
-                    }
-                    if changed {
-                        store::save_client_id(&self.client_input);
-                    }
-                });
-                let note = if from_env {
-                    "Set by LIGHTLAUNCHER_CLIENT_ID.".to_string()
-                } else {
-                    format!("Saved automatically. Config: {}", config::user_path().display())
-                };
-                ui.label(RichText::new(note.as_str()).size(12.0).color(MUTED));
-                ui.label(RichText::new("NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT").size(11.0).color(MUTED));
-                let id_ok = config::is_valid_client_id(&self.client_input);
-                if self.client_input.trim().is_empty() {
-                    ui.label(RichText::new("Paste your Azure client ID above to enable sign-in.").size(12.0).color(DANGER));
-                } else if !id_ok {
-                    ui.label(RichText::new("Not a valid client ID (expected xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).").size(12.0).color(DANGER));
-                }
-                ui.horizontal(|ui| {
-                    ui.hyperlink_to("Needs an app approved by Mojang", "https://aka.ms/mce-reviewappid");
-                    if ui.small_button("Open config folder").clicked() {
-                        store::open_folder(&store::root());
-                    }
-                });
                 ui.separator();
                 if let Some(a) = &acct {
                     ui.label(RichText::new(format!("Playing as {}", a.name)).size(20.0).color(ACCENT));
@@ -1278,15 +1240,9 @@ impl App {
                         if let auth::Auth::Error(e) = &st {
                             ui.label(RichText::new(e.as_str()).color(DANGER));
                         }
-                        ui.horizontal(|ui| {
-                            if ui.add_enabled(id_ok, egui::Button::new("Sign in (device code)")).clicked() {
-                                login = true;
-                            }
-                            if ui.add_enabled(id_ok, egui::Button::new("Sign in (browser)")).clicked() {
-                                login_browser = true;
-                            }
-                        });
-                        ui.label(RichText::new("Browser sign-in needs redirect URI http://localhost on the Azure app.").size(11.0).color(MUTED));
+                        if ui.add(Button::new("Sign in with Microsoft")).clicked() {
+                            login = true;
+                        }
                     }
                 }
             });
@@ -1296,11 +1252,8 @@ impl App {
         if cancel {
             *self.auth.lock().unwrap() = auth::Auth::Idle;
         }
-        if login_browser {
-            auth::start_login_browser(self.client_input.trim().to_string(), self.auth.clone(), self.account.clone(), ctx.clone());
-        }
         if login {
-            auth::start_login(self.client_input.trim().to_string(), self.auth.clone(), self.account.clone(), ctx.clone());
+            auth::start_login(String::new(), self.auth.clone(), self.account.clone(), ctx.clone());
         }
         self.account_open = open;
     }
