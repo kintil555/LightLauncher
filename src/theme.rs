@@ -359,7 +359,7 @@ pub fn card_frame<R>(ui: &mut egui::Ui, radius: f32, margin: i8, add: impl FnOnc
 
 /// Dark dim layer behind a modal. Drawn in the Foreground order (above the dock) and raised every frame, so
 /// every popup dims the whole app the same way. Returns true when the dim area was clicked.
-pub fn scrim(ctx: &egui::Context, key: impl std::hash::Hash) -> bool {
+pub fn scrim(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug) -> bool {
     let id = egui::Id::new(("scrim", key));
     let screen = ctx.content_rect();
     let mut clicked = false;

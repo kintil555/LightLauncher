@@ -2210,7 +2210,9 @@ impl App {
             let head = |ui: &mut Ui, t: &str| {
                 ui.label(RichText::new(t).size(15.0).strong().color(TEXT));
             };
-            let wide = |s: &mut String| egui::TextEdit::singleline(s).desired_width(f32::INFINITY);
+            fn wide(s: &mut String) -> egui::TextEdit<'_> {
+                egui::TextEdit::singleline(s).desired_width(f32::INFINITY)
+            }
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 match tab {
