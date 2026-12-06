@@ -102,7 +102,7 @@ pub fn col_bg() -> Color32 {
 
 pub fn col_panel() -> Color32 {
     if glass() {
-        Color32::from_rgba_unmultiplied(22, 24, 48, 150)
+        Color32::from_white_alpha(18)
     } else {
         Color32::from_rgb(29, 31, 35)
     }
@@ -136,7 +136,7 @@ pub fn surface() -> Color32 {
 /// Fill for modal windows.
 pub fn modal_fill() -> Color32 {
     if glass() {
-        Color32::from_rgba_unmultiplied(20, 22, 46, 205)
+        Color32::from_rgba_unmultiplied(16, 18, 30, 200)
     } else {
         col_bg()
     }
@@ -201,7 +201,6 @@ pub fn apply(ctx: &egui::Context) {
 
 /// Rebuild visuals from the current preferences (call after changing accent / look).
 pub fn restyle(ctx: &egui::Context) {
-    ensure_backdrop(ctx);
     let (accent, dim, card, hover) = (col_accent(), col_accent_dim(), col_card(), col_card_hover());
     let mut v = egui::Visuals::dark();
     v.panel_fill = surface();
@@ -280,24 +279,24 @@ pub fn glass_style(kind: GlassKind, radius: f32) -> GlassStyle {
             blur: 34.0,
             refraction: 0.0,
             edge_width: 1.0,
-            tint: Color32::from_rgba_unmultiplied(12, 16, 44, 105),
-            brightness: 0.8,
-            saturation: 1.2,
-            specular: 0.12,
-            border: 0.22,
+            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+            brightness: 1.0,
+            saturation: 1.35,
+            specular: 0.2,
+            border: 0.3,
             shadow: 0.0,
             ..base
         },
         GlassKind::Card => GlassStyle {
-            blur: 26.0,
-            refraction: 7.0,
-            edge_width: 10.0,
-            chromatic: 0.12,
-            tint: Color32::from_rgba_unmultiplied(16, 20, 52, 96),
-            brightness: 0.9,
-            saturation: 1.25,
-            specular: 0.38,
-            border: 0.32,
+            blur: 22.0,
+            refraction: 9.0,
+            edge_width: 12.0,
+            chromatic: 0.18,
+            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            brightness: 1.0,
+            saturation: 1.4,
+            specular: 0.5,
+            border: 0.4,
             shadow: 0.2,
             shadow_radius: 14.0,
             shadow_offset: 4.0,
@@ -308,9 +307,9 @@ pub fn glass_style(kind: GlassKind, radius: f32) -> GlassStyle {
             refraction: 8.0,
             edge_width: 12.0,
             chromatic: 0.1,
-            tint: Color32::from_rgba_unmultiplied(12, 14, 40, 170),
-            brightness: 0.82,
-            saturation: 1.15,
+            tint: Color32::from_rgba_unmultiplied(255, 255, 255, 30),
+            brightness: 0.92,
+            saturation: 1.3,
             specular: 0.4,
             border: 0.38,
             shadow: 0.35,
@@ -358,7 +357,7 @@ pub fn ensure_backdrop(ctx: &egui::Context) {
     if *cur == Some(acc) {
         return;
     }
-    let (w, h) = (640usize, 360usize);
+    let (w, h) = (480usize, 270usize);
     egui_glass::set_backdrop(ctx, rs, &scene_image(w, h, acc));
     *cur = Some(acc);
 }
@@ -380,8 +379,8 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 /// The scene frosted glass sits on: dark gradient, large soft glows and a few lit orbs (so refraction and blur are visible).
 fn scene_image(w: usize, h: usize, acc: [u8; 3]) -> ColorImage {
     let (wf, hf) = (w as f32, h as f32);
-    let top = [28.0, 22.0, 72.0];
-    let bot = [8.0, 24.0, 52.0];
+    let top = [52.0, 44.0, 130.0];
+    let bot = [18.0, 52.0, 110.0];
     let accf = [acc[0] as f32, acc[1] as f32, acc[2] as f32];
     let glows: [(f32, f32, f32, [f32; 3]); 3] = [
         (0.18, 0.25, 0.75, accf),
