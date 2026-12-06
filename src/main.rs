@@ -230,8 +230,12 @@ fn win_btn(ui: &mut Ui, kind: u8) -> egui::Response {
     let c = rect.center();
     let st = Stroke::new(1.5, TEXT);
     match kind {
-        0 => p.line_segment([c + vec2(-6.0, 0.0), c + vec2(6.0, 0.0)], st),
-        1 => p.rect_stroke(Rect::from_center_size(c, vec2(11.0, 11.0)), Rounding::same(1.0), st),
+        0 => {
+            p.line_segment([c + vec2(-6.0, 0.0), c + vec2(6.0, 0.0)], st);
+        }
+        1 => {
+            p.rect_stroke(Rect::from_center_size(c, vec2(11.0, 11.0)), Rounding::same(1.0), st);
+        }
         _ => {
             p.line_segment([c + vec2(-5.5, -5.5), c + vec2(5.5, 5.5)], st);
             p.line_segment([c + vec2(-5.5, 5.5), c + vec2(5.5, -5.5)], st);
