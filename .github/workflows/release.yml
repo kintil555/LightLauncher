@@ -1,0 +1,87 @@
+name: release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+# One release run at a time so two quick pushes cannot pick the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            git fetch --tags --force
+            last=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+            last=${last:-v0.1.0}
+            IFS=. read -r maj min pat <<< "${last#v}"
+            tag="v${maj}.${min}.$((pat + 1))"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag"
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            src: target/release/lightlauncher
+            asset: lightlauncher-linux-x64
+          - os: windows-latest
+            src: target/release/lightlauncher.exe
+            asset: lightlauncher-windows-x64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgtk-3-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Set version from tag
+        shell: bash
+        run: |
+          v="${{ needs.version.outputs.tag }}"
+          v="${v#v}"
+          sed -i "0,/^version = \".*\"/s//version = \"$v\"/" Cargo.toml
+      - run: cargo build --release
+        env:
+          LIGHTLAUNCHER_DEFAULT_CLIENT_ID: ${{ secrets.LL_CLIENT_ID }}
+          LIGHTLAUNCHER_DEFAULT_CF_KEY: ${{ secrets.LL_CF_KEY }}
+      - name: Rename asset
+        shell: bash
+        run: cp "${{ matrix.src }}" "${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: dist/*
