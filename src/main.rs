@@ -1230,7 +1230,18 @@ impl App {
                     format!("Saved automatically. Config: {}", config::user_path().display())
                 };
                 ui.label(RichText::new(note.as_str()).size(12.0).color(MUTED));
-                ui.hyperlink_to("Needs an app approved by Mojang", "https://aka.ms/mce-reviewappid");
+                let id_ok = config::is_valid_client_id(&self.client_input);
+                if self.client_input.trim().is_empty() {
+                    ui.label(RichText::new("Paste your Azure client ID above to enable sign-in.").size(12.0).color(DANGER));
+                } else if !id_ok {
+                    ui.label(RichText::new("Not a valid client ID (expected xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx).").size(12.0).color(DANGER));
+                }
+                ui.horizontal(|ui| {
+                    ui.hyperlink_to("Needs an app approved by Mojang", "https://aka.ms/mce-reviewappid");
+                    if ui.small_button("Open config folder").clicked() {
+                        store::open_folder(&store::root());
+                    }
+                });
                 ui.separator();
                 if let Some(a) = &acct {
                     ui.label(RichText::new(format!("Playing as {}", a.name)).size(20.0).color(ACCENT));
@@ -1266,7 +1277,7 @@ impl App {
                         if let auth::Auth::Error(e) = &st {
                             ui.label(RichText::new(e.as_str()).color(DANGER));
                         }
-                        if accent_button(ui, "Sign in with Microsoft").clicked() && !self.client_input.trim().is_empty() {
+                        if ui.add_enabled(id_ok, egui::Button::new("Sign in with Microsoft")).clicked() {
                             login = true;
                         }
                     }

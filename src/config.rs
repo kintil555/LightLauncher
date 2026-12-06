@@ -127,3 +127,11 @@ pub fn ensure_file() {
         });
     }
 }
+
+/// Azure application (client) IDs are GUIDs: 8-4-4-4-12 hex digits.
+pub fn is_valid_client_id(id: &str) -> bool {
+    let parts: Vec<&str> = id.trim().split('-').collect();
+    let lens = [8, 4, 4, 4, 12];
+    parts.len() == 5
+        && parts.iter().zip(lens).all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
