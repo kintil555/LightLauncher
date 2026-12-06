@@ -58,7 +58,7 @@ pub fn sign_out(slot: &AccountSlot) {
 }
 
 fn rt() -> Result<tokio::runtime::Runtime, String> {
-    tokio::runtime::Builder::new_current_thread().enable_time().build().map_err(|e| e.to_string())
+    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())
 }
 
 fn http() -> Result<reqwest::Client, String> {
@@ -136,7 +136,7 @@ pub fn start_login(client_id: String, state: AuthState, slot: AccountSlot, ctx: 
             *state.lock().unwrap() = a;
             ctx.request_repaint();
         };
-        let res = http().and_then(|h| {
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| http().and_then(|h| {
             let st = state.clone();
             let ctx2 = ctx.clone();
             let builder = JavaAuthManager::builder(h).application_config(app_config(&client_id));
@@ -151,7 +151,8 @@ pub fn start_login(client_id: String, state: AuthState, slot: AccountSlot, ctx: 
                     .await
                     .map_err(|e| e.to_string())
             })
-        });
+        })))
+        .unwrap_or_else(|_| Err("Internal error while signing in".to_string()));
         finish(res, &slot, &set);
     });
 }
