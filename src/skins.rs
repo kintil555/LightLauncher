@@ -439,22 +439,29 @@ impl SkinsUi {
         }
         self.poll(ctx, account);
         let signed = account.lock().unwrap().is_some();
+        // Centre the whole page (preview + saved skins) horizontally.
+        let avail_w = ui.available_width();
+        let grid_w = (avail_w - 316.0).clamp(300.0, 760.0);
+        let pad = ((avail_w - (316.0 + grid_w)) / 2.0).max(0.0);
         ui.horizontal(|ui| {
+            ui.add_space(pad);
             ui.heading("Skins");
             ui.label(RichText::new(" Beta ").small().color(ON_ACCENT).background_color(ACCENT_DIM));
         });
+        let h = ui.available_height();
         ui.horizontal_top(|ui| {
-            self.left_panel(ui, ctx, account, signed);
+            ui.add_space(pad);
+            self.left_panel(ui, ctx, account, signed, h);
             ui.add_space(36.0);
-            self.grid(ui, ctx);
+            ui.allocate_ui(vec2(grid_w, h), |ui| self.grid(ui, ctx));
         });
     }
 
-    fn left_panel(&mut self, ui: &mut Ui, ctx: &Context, account: &auth::AccountSlot, signed: bool) {
+    fn left_panel(&mut self, ui: &mut Ui, ctx: &Context, account: &auth::AccountSlot, signed: bool, avail_h: f32) {
         ui.vertical(|ui| {
             ui.set_width(280.0);
             ui.label(RichText::new("Preview").size(18.0).strong());
-            let (rect, resp) = ui.allocate_exact_size(vec2(280.0, (ui.available_height() - 190.0).clamp(150.0, 380.0)), Sense::drag());
+            let (rect, resp) = ui.allocate_exact_size(vec2(280.0, (avail_h - 190.0).clamp(150.0, 380.0)), Sense::drag());
             gradient_rrect(ui.painter(), rect, 16.0, Color32::from_rgb(34, 48, 66), Color32::from_rgb(15, 20, 27));
             ui.painter().rect_stroke(rect, Rounding::same(16.0), Stroke::new(1.0, CARD_HOVER));
             let sel = self.selected();

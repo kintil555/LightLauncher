@@ -1128,7 +1128,7 @@ impl App {
             .order(Order::Foreground)
             .fixed_pos(sc.min)
             .show(ctx, |ui| {
-                let c = egui::pos2(sc.center().x + (371.0 - 323.0) / 2.0, sc.bottom() - 62.0);
+                let c = egui::pos2(sc.center().x, sc.bottom() - 62.0);
                 let home = Rect::from_center_size(c, vec2(130.0, 88.0));
                 let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 28.0, c.y), vec2(56.0, 52.0));
                 let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 52.0));
