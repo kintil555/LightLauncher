@@ -1,7 +1,7 @@
 //! App-level settings page (Modrinth-style): default Java, app file locations, storage cleanup and
 //! moving the app data folder to another directory.
 use crate::skinview::mix;
-use crate::{runtime, store, theme::*};
+use crate::{runtime, store, theme, theme::*};
 use eframe::egui::{self, vec2, Align, Button, Frame, Layout, Margin, ProgressBar, RichText, Rounding, ScrollArea, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,28 @@ struct Settings {
     /// Default Java executable. Empty = auto (managed runtime per Minecraft version).
     #[serde(default)]
     java_path: String,
+    /// Accent colour (RGB). `None` = default green.
+    #[serde(default)]
+    accent: Option<[u8; 3]>,
+    /// Frosted glass look instead of the default flat look.
+    #[serde(default)]
+    glass: bool,
+    /// Dock layout: 0 = default, 1 = variant 1 (capsule).
+    #[serde(default)]
+    dock: u8,
+}
+
+impl Settings {
+    fn push_to_theme(&self) {
+        theme::set_accent(self.accent.unwrap_or(theme::DEFAULT_ACCENT));
+        theme::set_glass(self.glass);
+        theme::set_dock_variant(self.dock);
+    }
+}
+
+/// Load saved look (accent, glass, dock) into the global theme. Call before `theme::apply`.
+pub fn load_prefs() {
+    load().push_to_theme();
 }
 
 fn settings_file() -> PathBuf {
@@ -352,9 +374,140 @@ fn migrate(src: &Path, dst: &Path, delete_old: bool, mig: &Arc<Mutex<Mig>>, ctx:
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    Preferences,
     Java,
     Resources,
     Directory,
+}
+
+/// Mini preview of the dock for the Preferences cards.
+fn mini_dock(p: &egui::Painter, area: egui::Rect, u: f32, variant: u8, glass: bool, acc: egui::Color32) {
+    use egui::{pos2, Color32, Rect};
+    let on = if theme::col_on_accent() == Color32::WHITE { Color32::WHITE } else { Color32::from_rgb(8, 24, 14) };
+    let block = |glass: bool| if glass { Color32::from_white_alpha(46) } else { Color32::from_rgb(52, 54, 60) };
+    // (width, height, kind) kind: 0 selector, 1 play, 2 active, 3 idle
+    let items: [(f32, f32, u8); 5] = [(54.0, 14.0, 0), (14.0, 14.0, 1), (24.0, 19.0, 2), (20.0, 15.0, 3), (20.0, 15.0, 3)];
+    let gap = 4.0 * u;
+    let total: f32 = items.iter().map(|i| i.0 * u).sum::<f32>() + gap * 4.0;
+    let cy = area.bottom() - 15.0 * u;
+    let mut x = area.center().x - total / 2.0;
+    if variant == 1 {
+        let cap = Rect::from_min_max(pos2(x - 5.0 * u, cy - 12.0 * u), pos2(x + total + 5.0 * u, cy + 12.0 * u));
+        let r = 12.0 * u;
+        if glass {
+            p.rect_filled(cap, r, Color32::from_white_alpha(40));
+            p.rect_stroke(cap, r, Stroke::new(1.0, Color32::from_white_alpha(80)));
+        } else {
+            p.rect_filled(cap, r, Color32::from_rgb(29, 31, 35));
+            p.rect_stroke(cap, r, Stroke::new(1.0, Color32::from_rgb(52, 54, 60)));
+        }
+    }
+    for (w, h, kind) in items {
+        let (w, h) = (w * u, h * u);
+        let r = Rect::from_center_size(pos2(x + w / 2.0, cy), vec2(w, h));
+        x += w + gap;
+        let rad = 4.0 * u;
+        let (fg, tint) = match (variant, kind) {
+            (_, 1) => {
+                p.rect_filled(r, rad, acc);
+                (on, true)
+            }
+            (0, 2) => {
+                p.rect_filled(r, rad, acc);
+                (on, true)
+            }
+            (1, 2) => {
+                p.rect_filled(r, rad, acc.gamma_multiply(0.25));
+                p.rect_stroke(r, rad, Stroke::new(1.0, acc.gamma_multiply(0.6)));
+                (acc, true)
+            }
+            (0, _) => {
+                p.rect_filled(r, rad, block(glass));
+                (Color32::from_gray(190), false)
+            }
+            (_, 0) => {
+                p.rect_filled(r, rad, Color32::from_black_alpha(70));
+                (Color32::from_gray(190), false)
+            }
+            _ => (Color32::from_gray(150), false),
+        };
+        let _ = tint;
+        match kind {
+            0 => {
+                p.rect_filled(Rect::from_min_size(r.left_top() + vec2(4.0 * u, 4.0 * u), vec2(18.0 * u, 1.5 * u)), 0.0, fg.gamma_multiply(0.5));
+                p.rect_filled(Rect::from_min_size(r.left_top() + vec2(4.0 * u, 8.0 * u), vec2(30.0 * u, 2.0 * u)), 0.0, fg);
+            }
+            1 => {
+                p.add(egui::Shape::convex_polygon(
+                    vec![r.center() + vec2(-2.5 * u, -3.5 * u), r.center() + vec2(-2.5 * u, 3.5 * u), r.center() + vec2(3.5 * u, 0.0)],
+                    fg,
+                    Stroke::NONE,
+                ));
+            }
+            _ => {
+                p.circle_filled(r.center() - vec2(0.0, 2.5 * u), 3.0 * u, fg);
+                p.rect_filled(Rect::from_center_size(r.center() + vec2(0.0, 5.0 * u), vec2(w * 0.55, 1.6 * u)), 0.0, fg.gamma_multiply(0.8));
+                if variant == 1 && kind == 2 {
+                    p.circle_filled(pos2(r.center().x, r.bottom() - 1.5 * u), 0.9 * u, acc);
+                }
+            }
+        }
+    }
+}
+
+/// Selectable card with a mini UI preview. Returns true when clicked.
+#[allow(clippy::too_many_arguments)]
+fn pref_card(ui: &mut Ui, w: f32, selected: bool, glass: bool, dock: u8, acc: egui::Color32, title: &str, sub: &str) -> bool {
+    use egui::{Color32, Rect, Sense};
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 176.0), Sense::click());
+    let hov = resp.hovered();
+    let p = ui.painter();
+    p.rect_filled(rect, 14.0, col_card());
+    let border = if selected { Stroke::new(2.0, acc) } else { Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }) };
+    p.rect_stroke(rect, 14.0, border);
+
+    let inner = Rect::from_min_size(rect.left_top() + vec2(10.0, 10.0), vec2(w - 20.0, 110.0));
+    let u = inner.width() / 300.0;
+    let clip = p.with_clip_rect(inner);
+    if glass {
+        theme::paint_glass_bg(&clip, inner, acc);
+    } else {
+        clip.rect_filled(inner, 0.0, Color32::from_rgb(22, 24, 28));
+    }
+    // top bar
+    let bar = Rect::from_min_size(inner.left_top(), vec2(inner.width(), 13.0 * u));
+    clip.rect_filled(bar, 0.0, if glass { Color32::from_white_alpha(26) } else { Color32::from_rgb(29, 31, 35) });
+    clip.rect_filled(Rect::from_min_size(bar.left_top() + vec2(5.0 * u, 3.0 * u), vec2(7.0 * u, 7.0 * u)), 2.0 * u, acc);
+    clip.rect_filled(Rect::from_min_size(bar.left_top() + vec2(15.0 * u, 5.0 * u), vec2(34.0 * u, 3.0 * u)), 1.0, Color32::from_gray(200));
+    clip.rect_filled(Rect::from_min_size(bar.right_top() + vec2(-44.0 * u, 3.5 * u), vec2(38.0 * u, 6.0 * u)), 3.0 * u, if glass { Color32::from_white_alpha(40) } else { Color32::from_rgb(52, 54, 60) });
+    // content rows
+    for i in 0..2 {
+        let y = inner.top() + (20.0 + i as f32 * 26.0) * u;
+        let r = Rect::from_min_size(pos2_(inner.left() + 10.0 * u, y), vec2(inner.width() - 20.0 * u, 21.0 * u));
+        if glass {
+            clip.rect_filled(r, 5.0 * u, Color32::from_white_alpha(28));
+            clip.rect_stroke(r, 5.0 * u, Stroke::new(1.0, Color32::from_white_alpha(60)));
+            clip.line_segment([r.left_top() + vec2(5.0 * u, 0.5), r.right_top() + vec2(-5.0 * u, 0.5)], Stroke::new(1.0, Color32::from_white_alpha(100)));
+        } else {
+            clip.rect_filled(r, 5.0 * u, Color32::from_rgb(39, 41, 46));
+        }
+        clip.rect_filled(Rect::from_min_size(r.left_top() + vec2(5.0 * u, 5.0 * u), vec2(11.0 * u, 11.0 * u)), 3.0 * u, Color32::from_gray(if glass { 210 } else { 120 }));
+        clip.rect_filled(Rect::from_min_size(r.left_top() + vec2(21.0 * u, 5.0 * u), vec2(40.0 * u, 3.0 * u)), 1.0, acc);
+        clip.rect_filled(Rect::from_min_size(r.left_top() + vec2(21.0 * u, 11.0 * u), vec2(70.0 * u, 2.5 * u)), 1.0, Color32::from_gray(150));
+    }
+    mini_dock(&clip, inner, u, dock, glass, acc);
+    p.rect_stroke(inner, 0.0, Stroke::new(1.0, Color32::from_white_alpha(18)));
+
+    p.text(rect.left_top() + vec2(14.0, 132.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(15.0), TEXT);
+    p.text(rect.left_top() + vec2(14.0, 154.0), egui::Align2::LEFT_CENTER, sub, egui::FontId::proportional(11.0), MUTED);
+    if selected {
+        p.text(rect.right_top() + vec2(-16.0, 132.0), egui::Align2::CENTER_CENTER, "✔", egui::FontId::proportional(16.0), acc);
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+fn pos2_(x: f32, y: f32) -> egui::Pos2 {
+    egui::pos2(x, y)
 }
 
 pub struct SettingsUi {
@@ -375,6 +528,8 @@ pub struct SettingsUi {
     mig: Arc<Mutex<Mig>>,
     mig_target: Option<PathBuf>,
     mig_delete_old: bool,
+    /// Preferences changed while a drag is in progress; written to disk on release.
+    prefs_dirty: bool,
 }
 
 fn section(ui: &mut Ui, title: &str, sub: &str, add: impl FnOnce(&mut Ui)) {
@@ -420,12 +575,15 @@ impl SettingsUi {
             mig: Arc::default(),
             mig_target: None,
             mig_delete_old: true,
+            prefs_dirty: false,
         }
     }
 
     fn poll(&mut self, ctx: &egui::Context, instances: &[store::Instance]) {
         if self.loaded_root != store::root() {
             self.settings = load();
+            self.settings.push_to_theme();
+            theme::restyle(ctx);
             self.loaded_root = store::root();
             self.want_scan = true;
         }
@@ -537,8 +695,8 @@ impl SettingsUi {
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .frame(
                 Frame::window(&ctx.style())
-                    .fill(BG)
-                    .stroke(Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)))
+                    .fill(theme::modal_fill())
+                    .stroke(Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)))
                     .rounding(Rounding::same(16.0))
                     .inner_margin(Margin::ZERO),
             )
@@ -564,13 +722,14 @@ impl SettingsUi {
                             ui.label(RichText::new("APP").size(11.0).strong().color(MUTED));
                             ui.add_space(4.0);
                             for (t, icon, label) in [
+                                (Tab::Preferences, "🎨", "Preferences"),
                                 (Tab::Java, "☕", "Java installations"),
                                 (Tab::Resources, "📊", "Resource management"),
                                 (Tab::Directory, "📁", "App directory"),
                             ] {
                                 let sel = self.tab == t;
-                                let b = Button::new(RichText::new(format!("{icon}  {label}")).color(if sel { ACCENT } else { TEXT }))
-                                    .fill(if sel { mix(CARD, ACCENT, 0.22) } else { egui::Color32::TRANSPARENT })
+                                let b = Button::new(RichText::new(format!("{icon}  {label}")).color(if sel { col_accent() } else { TEXT }))
+                                    .fill(if sel { mix(col_card(), col_accent(), 0.22) } else { egui::Color32::TRANSPARENT })
                                     .stroke(Stroke::NONE)
                                     .rounding(Rounding::same(8.0))
                                     .min_size(vec2(nav_w - 24.0, 34.0));
@@ -585,7 +744,7 @@ impl SettingsUi {
                         });
                     });
                     let (x, y0) = (ui.cursor().min.x, ui.cursor().min.y);
-                    ui.painter().vline(x, y0..=y0 + body_h, Stroke::new(1.0, mix(CARD, CARD_HOVER, 0.7)));
+                    ui.painter().vline(x, y0..=y0 + body_h, Stroke::new(1.0, mix(col_card(), col_card_hover(), 0.7)));
                     let w = size.x - nav_w - 1.0;
                     ui.allocate_ui_with_layout(vec2(w, body_h), Layout::top_down(Align::Min), |ui| {
                         ScrollArea::vertical().auto_shrink([false, false]).max_height(body_h).show(ui, |ui| {
@@ -604,17 +763,18 @@ impl SettingsUi {
 
     fn content(&mut self, ui: &mut Ui, ctx: &egui::Context, busy: Option<&str>) {
         if let Some((msg, ok)) = &self.status {
-            ui.label(RichText::new(msg).color(if *ok { ACCENT } else { DANGER }));
+            ui.label(RichText::new(msg).color(if *ok { col_accent() } else { DANGER }));
             ui.add_space(8.0);
         }
         if let Some(reason) = busy {
-            if self.tab != Tab::Java {
+            if matches!(self.tab, Tab::Resources | Tab::Directory) {
                 ui.label(RichText::new(format!("Cleanup and moving data are disabled: {reason}.")).color(MUTED));
                 ui.add_space(8.0);
             }
         }
         let idle = busy.is_none();
         match self.tab {
+            Tab::Preferences => self.preferences(ui, ctx),
             Tab::Java => section(
                 ui,
                 "Java installations",
@@ -633,6 +793,91 @@ impl SettingsUi {
                     |ui| self.migrate_inner(ui, ctx, idle),
                 );
             }
+        }
+    }
+
+    /// Apply the current preferences to the live theme, and persist them (deferred while dragging).
+    fn commit_prefs(&mut self, ctx: &egui::Context) {
+        self.settings.push_to_theme();
+        theme::restyle(ctx);
+        if ctx.input(|i| i.pointer.any_down()) {
+            self.prefs_dirty = true;
+        } else {
+            save(&self.settings);
+            self.prefs_dirty = false;
+        }
+        ctx.request_repaint();
+    }
+
+    fn preferences(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        use egui::{Color32, Sense};
+        if self.prefs_dirty && !ctx.input(|i| i.pointer.any_down()) {
+            save(&self.settings);
+            self.prefs_dirty = false;
+        }
+        let mut changed = false;
+        let acc = col_accent();
+        let cw = ((ui.available_width() - 12.0) / 2.0).floor();
+        let (glass, dock) = (self.settings.glass, self.settings.dock);
+
+        section(ui, "Appearance", "Pick how the whole launcher looks.", |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for (g, title, sub) in [(false, "Default", "Flat dark surfaces"), (true, "Frosted glass", "Translucent panels on a soft blurred backdrop")] {
+                    if pref_card(ui, cw, glass == g, g, dock, acc, title, sub) {
+                        self.settings.glass = g;
+                        changed = true;
+                    }
+                }
+            });
+        });
+        section(ui, "Dock", "Layout of the bottom bar (instance picker, Play, Home, Discover, Instance).", |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for (d, title, sub) in [(0u8, "Default dock", "Separate floating buttons"), (1u8, "Variant 1", "One rounded capsule, flat buttons")] {
+                    if pref_card(ui, cw, dock == d, glass, d, acc, title, sub) {
+                        self.settings.dock = d;
+                        changed = true;
+                    }
+                }
+            });
+        });
+        section(ui, "Accent color", "Buttons, highlights and the active dock item.", |ui| {
+            let cur = self.settings.accent.unwrap_or(theme::DEFAULT_ACCENT);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for (name, rgb) in theme::ACCENT_PRESETS {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::click());
+                    let c = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                    let p = ui.painter();
+                    p.circle_filled(rect.center(), 13.0, c);
+                    if cur == rgb {
+                        p.circle_stroke(rect.center(), 16.0, Stroke::new(2.0, TEXT));
+                    } else if resp.hovered() {
+                        p.circle_stroke(rect.center(), 16.0, Stroke::new(1.0, c));
+                    }
+                    if resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.settings.accent = Some(rgb);
+                        changed = true;
+                    }
+                }
+                ui.add_space(8.0);
+                ui.label(RichText::new("Custom").color(MUTED));
+                let mut rgb = cur;
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    self.settings.accent = Some(rgb);
+                    changed = true;
+                }
+            });
+        });
+        if ui.button("Reset to defaults").clicked() {
+            self.settings.accent = None;
+            self.settings.glass = false;
+            self.settings.dock = 0;
+            changed = true;
+        }
+        if changed {
+            self.commit_prefs(ctx);
         }
     }
 
@@ -684,7 +929,7 @@ impl SettingsUi {
         if self.testing {
             ui.label(RichText::new("Testing…").color(MUTED));
         } else if let Some(t) = &self.test_text {
-            ui.label(RichText::new(t).color(if t.starts_with("OK") { ACCENT } else { DANGER }));
+            ui.label(RichText::new(t).color(if t.starts_with("OK") { col_accent() } else { DANGER }));
         }
 
         ui.add_space(12.0);
@@ -751,7 +996,7 @@ impl SettingsUi {
             let frac = if u.total > 0 { *size as f32 / u.total as f32 } else { 0.0 };
             ui.horizontal(|ui| {
                 ui.add_sized([150.0, 18.0], egui::Label::new(RichText::new(*label).color(MUTED)));
-                ui.add(ProgressBar::new(frac).desired_width(300.0).desired_height(8.0).fill(ACCENT_DIM));
+                ui.add(ProgressBar::new(frac).desired_width(300.0).desired_height(8.0).fill(col_accent_dim()));
                 ui.label(fmt_size(*size));
             });
         }
@@ -853,7 +1098,7 @@ impl SettingsUi {
             }
             Ok(()) => {
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(idle, Button::new(RichText::new("Move data").color(ON_ACCENT)).fill(ACCENT).min_size(vec2(0.0, 34.0))).clicked() {
+                    if ui.add_enabled(idle, Button::new(RichText::new("Move data").color(col_on_accent())).fill(col_accent()).min_size(vec2(0.0, 34.0))).clicked() {
                         {
                             let mut m = self.mig.lock().unwrap();
                             *m = Mig { running: true, stage: "Scanning files…".into(), ..Default::default() };
@@ -887,6 +1132,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn prefs_roundtrip_and_old_files() {
+        let old: Settings = serde_json::from_str("{\"java_path\":\"j\"}").unwrap();
+        assert_eq!((old.accent, old.glass, old.dock), (None, false, 0));
+        let s = Settings { glass: true, dock: 1, accent: Some([1, 2, 3]), ..Default::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        back.push_to_theme();
+        assert!(theme::glass());
+        assert_eq!(theme::dock_variant(), 1);
+        assert_eq!(theme::accent_rgb(), [1, 2, 3]);
+        Settings::default().push_to_theme();
+        assert_eq!(theme::accent_rgb(), theme::DEFAULT_ACCENT);
     }
 
     #[test]
