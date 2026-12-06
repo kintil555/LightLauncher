@@ -4,8 +4,10 @@
 mod auth;
 mod config;
 mod content;
+mod curseforge;
 mod files;
 mod launch;
+mod hub;
 mod loader;
 mod modrinth;
 mod modpack;
@@ -106,7 +108,6 @@ struct App {
     pack_started: bool,
     pack_pick: Option<PackPick>,
     pending: modpack::Pending,
-    cf_input: String,
 }
 
 fn main() -> eframe::Result<()> {
@@ -250,7 +251,6 @@ impl App {
             pack_started: false,
             pack_pick: None,
             pending: Arc::new(Mutex::new(Vec::new())),
-            cf_input: store::curseforge_key(),
         }
     }
 
@@ -358,7 +358,7 @@ impl App {
         };
         let (hits, q, ctx) = (self.hits.clone(), self.query.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let r = modrinth::search(&q, ptype, mc.as_deref(), &loaders);
+            let r = hub::search(&q, ptype, mc.as_deref(), &loaders);
             *hits.lock().unwrap() = Some(r);
             ctx.request_repaint();
         });
@@ -368,7 +368,7 @@ impl App {
         *self.pack_hits.lock().unwrap() = None;
         let (hits, q, ctx) = (self.pack_hits.clone(), self.pack_query.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let r = modrinth::search(&q, "modpack", None, &[]);
+            let r = hub::search(&q, "modpack", None, &[]);
             *hits.lock().unwrap() = Some(r);
             ctx.request_repaint();
         });
@@ -378,7 +378,7 @@ impl App {
         let versions: Shared<Vec<modrinth::Version>> = Arc::new(Mutex::new(None));
         let (slot, p, ctx) = (versions.clone(), project.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let r = modrinth::versions(&p, None, &[]);
+            let r = hub::versions(&p, None, &[]);
             *slot.lock().unwrap() = Some(r);
             ctx.request_repaint();
         });
@@ -755,7 +755,7 @@ impl App {
         ui.horizontal(|ui| {
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text("Search on Modrinth")
+                    .hint_text("Search Modrinth & CurseForge")
                     .desired_width(360.0),
             );
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -765,6 +765,9 @@ impl App {
                 go = true;
             }
         });
+        if !curseforge::available() {
+            ui.label(RichText::new("CurseForge is off (no API key configured); showing Modrinth only.").size(11.0).color(MUTED));
+        }
         if go {
             self.run_search(ctx);
         }
@@ -790,7 +793,7 @@ impl App {
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(&h.title).size(18.0).color(ACCENT));
                                     ui.label(
-                                        RichText::new(format!("by {}  •  ⬇ {}", h.author, fmt_num(h.downloads)))
+                                        RichText::new(format!("by {}  •  ⬇ {}  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
                                             .size(13.0)
                                             .color(MUTED),
                                     );
@@ -849,21 +852,9 @@ impl App {
                 }
             });
         });
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("CurseForge API key").color(MUTED));
-            let cf_env = config::curseforge_key_from_env();
-            let r = ui.add_enabled(
-                !cf_env,
-                egui::TextEdit::singleline(&mut self.cf_input)
-                    .password(true)
-                    .hint_text(if cf_env { "set by LIGHTLAUNCHER_CF_KEY" } else { "only needed for CurseForge .zip packs" })
-                    .desired_width(280.0),
-            );
-            if r.changed() {
-                store::save_curseforge_key(&self.cf_input);
-            }
-            ui.hyperlink_to("get a key", "https://console.curseforge.com");
-        });
+        if !curseforge::available() {
+            ui.label(RichText::new("CurseForge is off (no API key configured); showing Modrinth only.").size(11.0).color(MUTED));
+        }
         if go {
             self.run_pack_search(ctx);
         }
@@ -892,7 +883,7 @@ impl App {
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(&h.title).size(18.0).color(ACCENT));
                                     ui.label(
-                                        RichText::new(format!("by {}  •  ⬇ {}", h.author, fmt_num(h.downloads)))
+                                        RichText::new(format!("by {}  •  ⬇ {}  •  {}", h.author, fmt_num(h.downloads), hub::source(&h.id)))
                                             .size(13.0)
                                             .color(MUTED),
                                     );

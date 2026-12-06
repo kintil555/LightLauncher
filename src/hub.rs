@@ -1,0 +1,62 @@
+//! Combines Modrinth and CurseForge behind one search / versions API.
+use crate::modrinth::{self, Hit, Version};
+use crate::curseforge;
+
+pub fn is_cf(id: &str) -> bool {
+    id.starts_with(curseforge::PREFIX)
+}
+
+pub fn source(id: &str) -> &'static str {
+    if is_cf(id) {
+        "CurseForge"
+    } else {
+        "Modrinth"
+    }
+}
+
+fn norm(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
+}
+
+/// Searches both sources in parallel. CurseForge is skipped without an API key; a failing source
+/// only matters when the other one returned nothing. Modrinth wins duplicates (same title).
+pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec<Hit>, String> {
+    let (m, c) = std::thread::scope(|s| {
+        let cf = s.spawn(|| curseforge::available().then(|| curseforge::search(q, ptype, mc, loaders)));
+        let m = modrinth::search(q, ptype, mc, loaders);
+        (m, cf.join().unwrap_or(None))
+    });
+    let mut hits: Vec<Hit> = Vec::new();
+    let mut errs: Vec<String> = Vec::new();
+    match m {
+        Ok(v) => hits.extend(v),
+        Err(e) => errs.push(e),
+    }
+    match c {
+        Some(Ok(v)) => {
+            for h in v {
+                let n = norm(&h.title);
+                if !hits.iter().any(|x| norm(&x.title) == n) {
+                    hits.push(h);
+                }
+            }
+        }
+        Some(Err(e)) => errs.push(e),
+        None => {}
+    }
+    if hits.is_empty() {
+        if let Some(e) = errs.into_iter().next() {
+            return Err(e);
+        }
+    }
+    hits.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+    Ok(hits)
+}
+
+pub fn versions(project: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec<Version>, String> {
+    if is_cf(project) {
+        curseforge::versions(project, mc, loaders)
+    } else {
+        modrinth::versions(project, mc, loaders)
+    }
+}

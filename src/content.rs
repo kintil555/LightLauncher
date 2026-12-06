@@ -1,5 +1,6 @@
-//! Installs a Modrinth mod / resource pack / shader (plus required dependencies) into an instance.
+//! Installs a Modrinth / CurseForge mod / resource pack / shader (plus required dependencies) into an instance.
 use crate::files;
+use crate::hub;
 use crate::launch::{self, Logs};
 use crate::modrinth::{self, Version};
 use crate::mojang::{self, Downloads};
@@ -49,7 +50,7 @@ pub fn install(inst: store::Instance, project: String, title: String, ptype: Str
 }
 
 fn latest(project: &str, inst: &store::Instance, loaders: &[&str]) -> Result<Version, String> {
-    let list = modrinth::versions(project, Some(&inst.version), loaders)?;
+    let list = hub::versions(project, Some(&inst.version), loaders)?;
     modrinth::pick(&list).ok_or_else(|| {
         let what = if loaders.is_empty() { String::new() } else { format!(" {}", loaders[0]) };
         format!("no compatible version for Minecraft {}{what}", inst.version)
