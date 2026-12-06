@@ -31,8 +31,51 @@ pub struct Instance {
     pub java: String,
 }
 
-pub fn root() -> PathBuf {
+/// Default app data folder (used when no custom location is set).
+pub fn default_root() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("LightLauncher")
+}
+
+/// Pointer file that survives moving the data folder: `<config dir>/LightLauncher/location.json`.
+pub fn pointer_file() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("LightLauncher").join("location.json")
+}
+
+fn read_pointer() -> Option<PathBuf> {
+    let s = std::fs::read_to_string(pointer_file()).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&s).ok()?;
+    let p = PathBuf::from(v["data_dir"].as_str()?.trim());
+    if p.as_os_str().is_empty() {
+        None
+    } else {
+        Some(p)
+    }
+}
+
+fn root_lock() -> &'static std::sync::RwLock<PathBuf> {
+    static ROOT: std::sync::OnceLock<std::sync::RwLock<PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| std::sync::RwLock::new(read_pointer().unwrap_or_else(default_root)))
+}
+
+/// Current app data folder.
+pub fn root() -> PathBuf {
+    root_lock().read().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Switches the app data folder and remembers it across restarts. Does not move any files.
+pub fn set_root(p: &Path) -> Result<(), String> {
+    let ptr = pointer_file();
+    if p == default_root() {
+        let _ = std::fs::remove_file(&ptr);
+    } else {
+        if let Some(d) = ptr.parent() {
+            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+        }
+        let body = serde_json::json!({ "data_dir": p.to_string_lossy() });
+        std::fs::write(&ptr, serde_json::to_string_pretty(&body).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    *root_lock().write().unwrap_or_else(|p| p.into_inner()) = p.to_path_buf();
+    Ok(())
 }
 pub fn instance_dir(id: &str) -> PathBuf {
     root().join("instances").join(id)
@@ -130,6 +173,9 @@ pub fn save_client_id(id: &str) {
 pub fn resolve_java(java: &str) -> String {
     if java != "java" {
         return java.to_string();
+    }
+    if let Some(g) = crate::appsettings::global_java() {
+        return g;
     }
     std::env::var("JAVA_HOME")
         .map(|h| format!("{h}/bin/java"))

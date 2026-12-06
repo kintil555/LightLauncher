@@ -16,7 +16,8 @@
 
 ## Next
 - [ ] Put Minecraft Five font (FontStruct #2655924) in `assets/fonts/` (loaded at runtime; embed with `include_bytes!`)
-- [ ] Java runtime detection / auto download (Adoptium)
+- [x] Java runtime auto download (Adoptium) + default Java path in App settings
+- [x] App settings (⚙ in sidebar): default Java + managed runtimes, app file locations, storage usage + cleanup (cache, unused versions, orphan instances), move app data to another folder
 - [ ] Multiple accounts / account switcher, token storage in OS keyring
 - [x] Discover: install mod / resource pack / shader from Modrinth, auto-filtered by instance version + loader, required dependencies, SHA1 check; outside an instance it asks for (or creates) the target instance
 - [x] Modpacks: Modrinth search + install, import .mrpack / CurseForge .zip (needs free CurseForge API key), update/switch version

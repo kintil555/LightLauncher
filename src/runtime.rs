@@ -11,7 +11,7 @@ use std::time::Duration;
 /// Serializes installs so Play + loader install cannot extract into the same folder at once.
 static LOCK: Mutex<()> = Mutex::new(());
 
-fn root() -> PathBuf {
+pub fn root() -> PathBuf {
     store::root().join("runtimes")
 }
 
@@ -133,6 +133,9 @@ pub fn major_for(entry: &VersionEntry) -> Result<u32, String> {
 pub fn ensure(setting: &str, major: u32, dls: &Downloads, ctx: &egui::Context, log: &dyn Fn(String)) -> Result<String, String> {
     if setting != "java" {
         return Ok(store::resolve_java(setting));
+    }
+    if let Some(g) = crate::appsettings::global_java() {
+        return Ok(g);
     }
     let want = lts(major);
     let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());

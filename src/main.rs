@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(deprecated)]
 
+mod appsettings;
 mod auth;
 mod config;
 mod content;
@@ -48,6 +49,7 @@ enum View {
     Discover,
     Skins,
     Modpacks,
+    Settings,
     Instance(String),
 }
 
@@ -116,6 +118,7 @@ struct App {
     skins: skins::SkinsUi,
     update: updater::Shared,
     update_dismissed: bool,
+    app_settings: appsettings::SettingsUi,
 }
 
 fn main() -> eframe::Result<()> {
@@ -271,6 +274,7 @@ impl App {
             skins: skins::SkinsUi::new(),
             update,
             update_dismissed: false,
+            app_settings: appsettings::SettingsUi::new(),
         }
     }
 
@@ -500,6 +504,9 @@ impl App {
                     }
                     if nav(ui, "📦", self.view == View::Modpacks, "Modpacks").clicked() {
                         goto = Some(View::Modpacks);
+                    }
+                    if nav(ui, "⚙", self.view == View::Settings, "App settings").clicked() {
+                        goto = Some(View::Settings);
                     }
                     ui.separator();
                     ScrollArea::vertical().max_height(ui.available_height() - 64.0).show(ui, |ui| {
@@ -1346,6 +1353,13 @@ impl eframe::App for App {
             }
             store::save(&self.instances);
         }
+        let busy: Option<&'static str> = if !self.running.lock().unwrap().is_empty() {
+            Some("an instance is running")
+        } else if self.dl_summary().0 > 0 {
+            Some("downloads are in progress")
+        } else {
+            None
+        };
         self.top_bar(ctx);
         self.side_bar(ctx);
         egui::CentralPanel::default()
@@ -1355,6 +1369,7 @@ impl eframe::App for App {
                 View::Discover => self.discover(ui, ctx),
                 View::Skins => self.skins.ui(ui, ctx, &self.account),
                 View::Modpacks => self.modpacks(ui, ctx),
+                View::Settings => self.app_settings.ui(ui, ctx, &self.instances, busy),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
         self.new_window(ctx);
