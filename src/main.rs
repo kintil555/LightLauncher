@@ -51,7 +51,7 @@ enum View {
     Home,
     Discover,
     Skins,
-    Modpacks,
+    Instances,
     Project,
     Instance(String),
 }
@@ -135,6 +135,10 @@ struct App {
     pack_page: usize,
     proj: Option<(Arc<Mutex<modrinth::Hit>>, Shared<modrinth::Info>)>,
     proj_back: View,
+    /// Breadcrumb trail (view, label) and the entries popped by Back (top = next Forward).
+    trail: Vec<(View, String)>,
+    fwd: Vec<(View, String)>,
+    last_view: View,
 }
 
 fn main() -> eframe::Result<()> {
@@ -198,28 +202,42 @@ fn accent_button(ui: &mut Ui, text: &str) -> egui::Response {
     )
 }
 
-fn nav(ui: &mut Ui, icon: &str, active: bool, tip: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
-    let (c0, c1) = if active {
-        (ACCENT, ACCENT_DIM)
-    } else if resp.hovered() {
-        (CARD_HOVER, CARD)
+fn circ_btn(ui: &mut Ui, icon: &str, enabled: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+    let hov = enabled && resp.hovered();
+    let p = ui.painter();
+    p.circle_filled(rect.center(), 15.0, if hov { CARD_HOVER } else { CARD });
+    p.circle_stroke(rect.center(), 15.0, Stroke::new(1.0, CARD_HOVER));
+    p.text(rect.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if enabled { TEXT } else { mix(MUTED, BG, 0.55) });
+    if enabled {
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
-        (mix(CARD, CARD_HOVER, 0.5), mix(CARD, BG, 0.4))
-    };
-    gradient_rrect(ui.painter(), rect, 13.0, c0, c1);
-    if active {
-        let bar = Rect::from_center_size(egui::pos2(rect.left() - 7.0, rect.center().y), vec2(3.0, 26.0));
-        ui.painter().rect_filled(bar, Rounding::same(2.0), ACCENT);
+        resp
     }
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        icon,
-        FontId::proportional(22.0),
-        if active { ON_ACCENT } else { TEXT },
-    );
-    resp.on_hover_text(tip)
+}
+
+/// Dock button: grows slightly and glows while hovered.
+fn dock_btn(ui: &mut Ui, icon: &str, label: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(92.0, 66.0), Sense::click());
+    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+    let body = Rect::from_center_size(rect.center(), vec2(80.0, 58.0) * (1.0 + 0.14 * t));
+    let p = ui.painter();
+    let glow = if active { t.max(0.55) } else { t };
+    if glow > 0.0 {
+        for i in 1..=6 {
+            let e = i as f32 * 2.5;
+            p.rect_filled(body.expand(e), Rounding::same(16.0 + e), ACCENT.gamma_multiply(0.08 * glow * (7 - i) as f32 / 6.0));
+        }
+    }
+    let (c0, c1) = if active { (ACCENT, ACCENT_DIM) } else { (mix(CARD, CARD_HOVER, 0.4 + 0.6 * t), mix(CARD, BG, 0.3)) };
+    gradient_rrect(p, body, 16.0, c0, c1);
+    if t > 0.0 && !active {
+        p.rect_stroke(body, Rounding::same(16.0), Stroke::new(1.0, ACCENT.gamma_multiply(0.6 * t)));
+    }
+    let fg = if active { ON_ACCENT } else { TEXT };
+    p.text(egui::pos2(body.center().x, body.center().y - 9.0), Align2::CENTER_CENTER, icon, FontId::proportional(24.0), fg);
+    p.text(egui::pos2(body.center().x, body.bottom() - 13.0), Align2::CENTER_CENTER, label, FontId::proportional(12.0), fg);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -510,6 +528,9 @@ impl App {
             pack_page: 0,
             proj: None,
             proj_back: View::Discover,
+            trail: vec![(View::Home, "Home".to_string())],
+            fwd: Vec::new(),
+            last_view: View::Home,
         }
     }
 
@@ -856,7 +877,11 @@ impl App {
             }
         }
         if back {
-            self.view = self.proj_back.clone();
+            if self.trail.len() > 1 {
+                self.go_back();
+            } else {
+                self.view = self.proj_back.clone();
+            }
         }
         if install {
             self.install_hit(ctx, h);
@@ -865,7 +890,83 @@ impl App {
 
     // ----- panels -----
 
+    // ----- breadcrumb navigation -----
+
+    fn crumb_label(&self, v: &View) -> String {
+        match v {
+            View::Home => "Home".into(),
+            View::Discover => "Discover".into(),
+            View::Skins => "Skins".into(),
+            View::Instances => "Instances".into(),
+            View::Project => self.proj.as_ref().map(|(h, _)| h.lock().unwrap().title.clone()).unwrap_or_else(|| "Project".into()),
+            View::Instance(id) => self.instances.iter().find(|i| &i.id == id).map(|i| i.name.clone()).unwrap_or_else(|| "Instance".into()),
+        }
+    }
+
+    /// Dock navigation: starts a fresh trail.
+    fn reset_trail(&mut self, v: View) {
+        let l = self.crumb_label(&v);
+        self.trail = vec![(v.clone(), l)];
+        self.fwd.clear();
+        self.last_view = v.clone();
+        self.view = v;
+    }
+
+    /// Any other view change extends the trail (or rewinds it when the view is already in it).
+    fn sync_trail(&mut self) {
+        if self.view == self.last_view {
+            return;
+        }
+        let v = self.view.clone();
+        let label = self.crumb_label(&v);
+        if v == View::Project {
+            if matches!(self.trail.last(), Some((View::Project, _))) {
+                self.trail.pop();
+            }
+            self.trail.push((v.clone(), label));
+        } else if let Some(i) = self.trail.iter().position(|(x, _)| *x == v) {
+            self.trail.truncate(i + 1);
+        } else {
+            self.trail.push((v.clone(), label));
+        }
+        self.fwd.clear();
+        self.last_view = v;
+    }
+
+    fn go_to_crumb(&mut self, i: usize) {
+        if i + 1 >= self.trail.len() {
+            return;
+        }
+        let mut removed: Vec<(View, String)> = self.trail.drain(i + 1..).collect();
+        removed.reverse();
+        self.fwd.extend(removed);
+        let v = self.trail[i].0.clone();
+        self.last_view = v.clone();
+        self.view = v;
+    }
+
+    fn go_back(&mut self) {
+        if self.trail.len() > 1 {
+            self.go_to_crumb(self.trail.len() - 2);
+        }
+    }
+
+    fn go_forward(&mut self) {
+        if let Some(c) = self.fwd.pop() {
+            self.last_view = c.0.clone();
+            self.view = c.0.clone();
+            self.trail.push(c);
+        }
+    }
+
+    // ----- panels -----
+
     fn top_bar(&mut self, ctx: &egui::Context) {
+        let (mut back, mut fwd, mut settings) = (false, false, false);
+        let mut jump: Option<usize> = None;
+        let (can_back, can_fwd, n) = (self.trail.len() > 1, !self.fwd.is_empty(), self.trail.len());
+        let crumbs: Vec<String> = self.trail.iter().map(|(_, l)| ellipsize(l, 24)).collect();
+        let wide = ctx.screen_rect().width() > 1000.0;
         egui::TopBottomPanel::top("top")
             .exact_height(60.0)
             .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(18.0, 8.0)))
@@ -874,8 +975,32 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
                     gradient_rrect(ui.painter(), r, 9.0, ACCENT, ACCENT_DIM);
                     ui.painter().text(r.center(), Align2::CENTER_CENTER, "L", FontId::proportional(20.0), ON_ACCENT);
-                    ui.label(RichText::new("LightLauncher").size(20.0).strong().color(TEXT));
+                    if wide {
+                        ui.label(RichText::new("LightLauncher").size(20.0).strong().color(TEXT));
+                    }
+                    ui.add_space(8.0);
+                    if circ_btn(ui, "‹", can_back).clicked() && can_back {
+                        back = true;
+                    }
+                    if circ_btn(ui, "›", can_fwd).clicked() && can_fwd {
+                        fwd = true;
+                    }
+                    ui.add_space(4.0);
+                    for (i, c) in crumbs.iter().enumerate() {
+                        if i > 0 {
+                            ui.label(RichText::new("›").size(16.0).color(MUTED));
+                        }
+                        let last = i + 1 == n;
+                        let lbl = egui::Label::new(RichText::new(c).size(16.0).color(if last { TEXT } else { MUTED })).sense(Sense::click());
+                        let r = ui.add(lbl);
+                        if !last && r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            jump = Some(i);
+                        }
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(Button::new("⚙").min_size(vec2(44.0, 36.0))).on_hover_text("App settings").clicked() {
+                            settings = true;
+                        }
                         let who = match &*self.account.lock().unwrap() {
                             Some(a) => format!("Playing as {}", a.name),
                             None => "Sign in".to_string(),
@@ -911,56 +1036,41 @@ impl App {
                     });
                 });
             });
+        if back {
+            self.go_back();
+        }
+        if fwd {
+            self.go_forward();
+        }
+        if let Some(i) = jump {
+            self.go_to_crumb(i);
+        }
+        if settings {
+            self.app_settings_open = !self.app_settings_open;
+        }
     }
 
-    fn side_bar(&mut self, ctx: &egui::Context) {
+    fn dock(&mut self, ctx: &egui::Context) {
         let mut goto: Option<View> = None;
-        let mut new = false;
-        let mut open_settings = false;
-        egui::SidePanel::left("side")
-            .exact_width(78.0)
-            .resizable(false)
-            .frame(Frame::none().fill(PANEL).inner_margin(Margin::symmetric(10.0, 12.0)))
+        let items = [
+            ("🏠", "Home", self.view == View::Home, View::Home),
+            ("🔍", "Discover", matches!(self.view, View::Discover | View::Project), View::Discover),
+            ("📦", "Instance", matches!(self.view, View::Instances | View::Instance(_)), View::Instances),
+        ];
+        egui::TopBottomPanel::bottom("dock")
+            .exact_height(104.0)
+            .frame(Frame::none().fill(BG))
             .show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    if nav(ui, "🏠", self.view == View::Home, "Home").clicked() {
-                        goto = Some(View::Home);
-                    }
-                    if nav(ui, "🔍", self.view == View::Discover, "Discover").clicked() {
-                        goto = Some(View::Discover);
-                    }
-                    if nav(ui, "👕", self.view == View::Skins, "Player skin").clicked() {
-                        goto = Some(View::Skins);
-                    }
-                    if nav(ui, "📦", self.view == View::Modpacks, "Modpacks").clicked() {
-                        goto = Some(View::Modpacks);
-                    }
-                    ui.separator();
-                    // The list shows 3 instances at a time; more scroll.
-                    let list_h = 3.0 * 48.0 + 2.0 * ui.spacing().item_spacing.y + 6.0;
-                    ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
-                        for inst in &self.instances {
-                            let active = self.view == View::Instance(inst.id.clone());
-                            let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
-                            if active || resp.hovered() {
-                                ui.painter().rect_stroke(
-                                    rect.expand(2.0),
-                                    Rounding::same(12.0),
-                                    Stroke::new(2.0, if active { ACCENT } else { ACCENT_DIM }),
-                                );
+                let pill = Rect::from_center_size(ui.max_rect().center(), vec2(3.0 * 92.0 + 2.0 * 6.0 + 28.0, 78.0));
+                gradient_rrect(ui.painter(), pill, 26.0, PANEL, mix(PANEL, BG, 0.4));
+                ui.painter().rect_stroke(pill, Rounding::same(26.0), Stroke::new(1.0, CARD_HOVER));
+                ui.allocate_ui_at_rect(pill.shrink2(vec2(14.0, 6.0)), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.horizontal_centered(|ui| {
+                        for (icon, label, active, v) in &items {
+                            if dock_btn(ui, icon, label, *active).clicked() {
+                                goto = Some(v.clone());
                             }
-                            draw_tile(ui.painter(), rect, &inst.name);
-                            if resp.on_hover_text(&inst.name).clicked() {
-                                goto = Some(View::Instance(inst.id.clone()));
-                            }
-                        }
-                    });
-                    if nav(ui, "+", false, "New instance").clicked() {
-                        new = true;
-                    }
-                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
-                        if nav(ui, "⚙", self.app_settings_open, "App settings").clicked() {
-                            open_settings = true;
                         }
                     });
                 });
@@ -970,21 +1080,34 @@ impl App {
                 self.discover_for = None;
                 self.discover_started = false;
             }
-            self.view = v;
-        }
-        if new {
-            self.new_open = true;
-        }
-        if open_settings {
-            self.app_settings_open = !self.app_settings_open;
+            self.reset_trail(v);
         }
     }
 
-    fn home(&mut self, ui: &mut Ui) {
+    /// Home: interactive player head in the middle; click opens the skin tab.
+    fn home(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let who = match &*self.account.lock().unwrap() {
+            Some(a) => a.name.clone(),
+            None => "Guest".to_string(),
+        };
+        let mut open_skins = false;
+        ui.vertical_centered(|ui| {
+            ui.add_space(((ui.available_height() - 300.0) / 2.0).max(8.0));
+            open_skins = self.skins.hero_head(ui, ctx, &self.account);
+            ui.add_space(14.0);
+            ui.label(RichText::new(who).size(26.0).color(TEXT));
+            ui.label(RichText::new("Click the head to customize your skin").size(13.0).color(MUTED));
+        });
+        if open_skins {
+            self.view = View::Skins;
+        }
+    }
+
+    fn instances_page(&mut self, ui: &mut Ui) {
         let mut goto = None;
         let mut new = false;
         ui.horizontal(|ui| {
-            ui.heading("Your instances");
+            ui.heading("Instances");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if accent_button(ui, "＋ New instance").clicked() {
                     new = true;
@@ -1044,7 +1167,7 @@ impl App {
 
     fn instance_page(&mut self, ui: &mut Ui, ctx: &egui::Context, id: &str) {
         let Some(inst) = self.instances.iter().find(|i| i.id == id).cloned() else {
-            self.view = View::Home;
+            self.view = View::Instances;
             return;
         };
         let (mut play, mut settings, mut stop, mut update_pack) = (false, false, false, false);
@@ -1217,7 +1340,9 @@ impl App {
     fn discover(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         if !self.discover_started {
             self.discover_started = true;
-            self.run_search(ctx);
+            if self.disc_type < DISC_TYPES.len() {
+                self.run_search(ctx);
+            }
         }
         let target = self.discover_instance();
         if target.is_none() {
@@ -1241,7 +1366,14 @@ impl App {
                     self.disc_type = i;
                 }
             }
+            if chip(ui, self.disc_type == DISC_TYPES.len(), "Modpacks").clicked() {
+                self.disc_type = DISC_TYPES.len();
+            }
         });
+        if self.disc_type == DISC_TYPES.len() {
+            self.modpacks(ui, ctx);
+            return;
+        }
         if before != self.disc_type {
             go = true;
         }
@@ -1314,7 +1446,6 @@ impl App {
             self.pack_started = true;
             self.run_pack_search(ctx);
         }
-        ui.heading("Modpacks");
         let (mut go, mut import) = (false, false);
         ui.horizontal(|ui| {
             let r = ui.add(
@@ -1654,7 +1785,7 @@ impl App {
             let _ = std::fs::remove_dir_all(store::instance_dir(&id));
             self.instances.remove(idx);
             store::save(&self.instances);
-            self.view = View::Home;
+            self.view = View::Instances;
             open = false;
         }
         self.settings_open = open;
@@ -1797,15 +1928,16 @@ impl eframe::App for App {
         } else {
             None
         };
+        self.sync_trail();
         self.top_bar(ctx);
-        self.side_bar(ctx);
+        self.dock(ctx);
         egui::CentralPanel::default()
             .frame(Frame::none().fill(BG).inner_margin(Margin::symmetric(32.0, 26.0)))
             .show(ctx, |ui| match self.view.clone() {
-                View::Home => self.home(ui),
+                View::Home => self.home(ui, ctx),
                 View::Discover => self.discover(ui, ctx),
                 View::Skins => self.skins.ui(ui, ctx, &self.account),
-                View::Modpacks => self.modpacks(ui, ctx),
+                View::Instances => self.instances_page(ui),
                 View::Project => self.project_page(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
             });
@@ -1818,5 +1950,8 @@ impl eframe::App for App {
         self.skins.dialog(ctx, &self.account);
         self.downloads_popup(ctx);
         updater::window(ctx, &self.update, &mut self.update_dismissed);
+        if self.view != self.last_view {
+            ctx.request_repaint();
+        }
     }
 }

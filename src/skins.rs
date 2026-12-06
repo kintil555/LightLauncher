@@ -183,6 +183,8 @@ pub struct SkinsUi {
     acct_name: String,
     draft: Option<Draft>,
     yaw: f32,
+    hy: f32,
+    hp: f32,
     task: Slot<String>,
     busy: bool,
     msg: Option<(bool, String)>,
@@ -222,6 +224,8 @@ impl SkinsUi {
             acct_name: String::new(),
             draft: None,
             yaw: 0.6,
+            hy: 0.0,
+            hp: 0.0,
             task: Arc::new(Mutex::new(None)),
             busy: false,
             msg: None,
@@ -391,6 +395,43 @@ impl SkinsUi {
     }
 
     // ---------- main view ----------
+
+    /// Home-screen head that follows the mouse; darkens with a white skin icon on hover. True when clicked.
+    pub fn hero_head(&mut self, ui: &mut Ui, ctx: &Context, account: &auth::AccountSlot) -> bool {
+        if !self.loaded {
+            self.load();
+        }
+        self.poll(ctx, account);
+        let (rect, resp) = ui.allocate_exact_size(vec2(200.0, 200.0), Sense::click());
+        let t = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.15);
+        let (ty, tp) = match ui.input(|i| i.pointer.hover_pos()) {
+            Some(m) => {
+                let d = m - rect.center();
+                ((d.x / 400.0).clamp(-1.0, 1.0) * 0.9, (d.y / 300.0).clamp(-1.0, 1.0) * 0.55)
+            }
+            None => (0.0, 0.0),
+        };
+        let k = 1.0 - (-14.0 * ui.input(|i| i.stable_dt).min(0.1)).exp();
+        self.hy += (ty - self.hy) * k;
+        self.hp += (tp - self.hp) * k;
+        if (ty - self.hy).abs() > 0.002 || (tp - self.hp).abs() > 0.002 {
+            ctx.request_repaint();
+        }
+        let r = Rect::from_center_size(rect.center(), rect.size() * (1.0 + 0.06 * t));
+        let sel = self.selected();
+        match sel.as_ref().and_then(|e| self.tex_for(ctx, &e.id)) {
+            Some(tex) => skinview::draw_head(&ui.painter_at(r.expand(24.0)), r, self.hy, self.hp, &tex, t),
+            None => {
+                let b = r.shrink(28.0);
+                gradient_rrect(ui.painter(), b, 22.0, mix(CARD_HOVER, Color32::BLACK, 0.5 * t), mix(CARD, Color32::BLACK, 0.5 * t));
+                ui.painter().text(b.center(), Align2::CENTER_CENTER, "?", FontId::proportional(54.0), mix(MUTED, Color32::BLACK, 0.5 * t));
+            }
+        }
+        if t > 0.0 {
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "👕", FontId::proportional(56.0), Color32::WHITE.gamma_multiply(t));
+        }
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
 
     pub fn ui(&mut self, ui: &mut Ui, ctx: &Context, account: &auth::AccountSlot) {
         if !self.loaded {

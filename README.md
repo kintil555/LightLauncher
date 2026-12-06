@@ -11,7 +11,7 @@ cargo run --release
 Font: Minecraft Five, embedded from `assets/fonts/MinecraftFive.otf` (hardcoded via `include_bytes!`). Status and roadmap: [TODO.md](TODO.md).
 
 ## App settings
-Sidebar ⚙: default Java (browse/test, managed runtimes), app file locations (open folders), storage usage with cleanup (cache, unused game versions, orphan instance folders) and moving all app data to another folder (copy with progress, rollback on failure, optional delete of the old folder). The custom location is remembered in `<config dir>/LightLauncher/location.json`.
+Top bar ⚙: default Java (browse/test, managed runtimes), app file locations (open folders), storage usage with cleanup (cache, unused game versions, orphan instance folders) and moving all app data to another folder (copy with progress, rollback on failure, optional delete of the old folder). The custom location is remembered in `<config dir>/LightLauncher/location.json`.
 
 ## Config (client ID + CurseForge key)
 Copy `lightlauncher.config.example.json` to `lightlauncher.config.json` (next to the exe or in the working dir), or edit `config.json` in the data dir (Windows `%APPDATA%\\LightLauncher`, Linux `~/.local/share/LightLauncher`, macOS `~/Library/Application Support/LightLauncher`; created on first run; the in-app fields write here).

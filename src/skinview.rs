@@ -210,6 +210,47 @@ pub fn draw_player(p: &Painter, rect: Rect, yaw: f32, pitch: f32, slim: bool, sk
     }
 }
 
+/// Draws only the head (base + hat layer) centered in `rect`; `dim` 0..1 darkens it.
+pub fn draw_head(p: &Painter, rect: Rect, yaw: f32, pitch: f32, skin: &SkinTex, dim: f32) {
+    let grid = (64.0, 64.0);
+    let mut faces = Vec::with_capacity(12);
+    cuboid(&mut faces, 0, (0.0, 0.0), (8.0, 8.0, 8.0), [0.0; 3], 0.0, grid, NO_XF);
+    cuboid(&mut faces, 1, (32.0, 0.0), (8.0, 8.0, 8.0), [0.0; 3], 0.5, grid, NO_XF);
+    let scale = rect.height() / 14.0;
+    let c = rect.center();
+    let (sy, cy) = yaw.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    let cam = |q: V| -> V {
+        let x = q[0] * cy + q[2] * sy;
+        let z = -q[0] * sy + q[2] * cy;
+        [x, q[1] * cp - z * sp, q[1] * sp + z * cp]
+    };
+    let light = [0.35f32, 0.55, 0.76];
+    let k = 1.0 - 0.7 * dim.clamp(0.0, 1.0);
+    let mut list: Vec<(f32, Mesh)> = Vec::with_capacity(faces.len());
+    for f in &faces {
+        let n = cam(f.n);
+        if n[2] <= 0.0 {
+            continue;
+        }
+        let id = if f.layer == 0 { skin.base.id() } else { skin.over.id() };
+        let pts = f.p.map(cam);
+        let depth = pts.iter().map(|q| q[2]).sum::<f32>() / 4.0;
+        let shade = 0.62 + 0.38 * (n[0] * light[0] + n[1] * light[1] + n[2] * light[2]).max(0.0);
+        let g = (255.0 * shade.min(1.0) * k) as u8;
+        let mut m = Mesh::with_texture(id);
+        for i in 0..4 {
+            m.vertices.push(Vertex { pos: pos2(c.x + pts[i][0] * scale, c.y - pts[i][1] * scale), uv: pos2(f.uv[i][0], f.uv[i][1]), color: Color32::from_rgb(g, g, g) });
+        }
+        m.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+        list.push((depth, m));
+    }
+    list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    for (_, m) in list {
+        p.add(Shape::mesh(m));
+    }
+}
+
 // ---------- gradient ----------
 
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
