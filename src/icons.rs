@@ -25,9 +25,14 @@ pub struct Icons {
     inner: Arc<Mutex<Inner>>,
 }
 
-fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+fn decode(bytes: &[u8], px: u32) -> Result<ColorImage, String> {
     let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    let img = img.resize(ICON_PX, ICON_PX, image::imageops::FilterType::Triangle).to_rgba8();
+    let img = if img.width().max(img.height()) > px || px == ICON_PX {
+        img.resize(px, px, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    }
+    .to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     Ok(ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }
@@ -41,7 +46,7 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
         .call()
         .map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
-    resp.into_reader().take(3_000_000).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    resp.into_reader().take(8_000_000).read_to_end(&mut buf).map_err(|e| e.to_string())?;
     Ok(buf)
 }
 
@@ -51,6 +56,17 @@ impl Icons {
         &self,
         ctx: &egui::Context,
         key: &str,
+        load: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
+    ) -> Option<TextureHandle> {
+        self.get_px(ctx, key, ICON_PX, load)
+    }
+
+    /// Like `get`, but keeps images up to `px` on the longest side (for description pictures).
+    pub fn get_px(
+        &self,
+        ctx: &egui::Context,
+        key: &str,
+        px: u32,
         load: impl FnOnce() -> Result<Vec<u8>, String> + Send + 'static,
     ) -> Option<TextureHandle> {
         {
@@ -69,7 +85,7 @@ impl Icons {
         }
         let (me, ctx, key) = (self.clone(), ctx.clone(), key.to_string());
         std::thread::spawn(move || {
-            let st = match load().and_then(|b| decode(&b)) {
+            let st = match load().and_then(|b| decode(&b, px)) {
                 Ok(img) => State::Ready(ctx.load_texture(format!("icon-{key}"), img, TextureOptions::LINEAR)),
                 Err(_) => State::Failed,
             };
@@ -81,6 +97,15 @@ impl Icons {
             ctx.request_repaint();
         });
         None
+    }
+
+    /// Picture from a remote https url, up to `px` pixels wide/high.
+    pub fn url_px(&self, ctx: &egui::Context, url: &str, px: u32) -> Option<TextureHandle> {
+        if !url.starts_with("https://") {
+            return None;
+        }
+        let u = url.to_string();
+        self.get_px(ctx, &format!("{px}|{url}"), px, move || download(&u))
     }
 
     /// Icon from a remote https url (empty url = none).

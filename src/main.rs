@@ -405,7 +405,7 @@ fn tag_row(ui: &mut Ui, items: &[String], max: usize) {
                 .rounding(Rounding::same(20.0))
                 .inner_margin(Margin::symmetric(9.0, 3.0))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(t).size(12.0).color(TEXT));
+                    ui.add(egui::Label::new(RichText::new(t).size(12.0).color(TEXT)).extend());
                 });
         }
         if items.len() > max {
@@ -714,7 +714,7 @@ impl App {
             }
             Some(Ok(info)) => {
                 let side_w = 270.0;
-                let main_w = (ui.available_width() - side_w - 16.0 - 12.0).max(280.0);
+                let main_w = (ui.available_width() - side_w - 16.0 - 72.0 - 28.0).max(280.0);
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 16.0;
@@ -726,7 +726,7 @@ impl App {
                                 if info.body.trim().is_empty() {
                                     ui.label(RichText::new("No description.").color(MUTED));
                                 } else {
-                                    md::render(ui, &info.body);
+                                    md::render(ui, ctx, &self.icons, &info.body);
                                 }
                             });
                         });
