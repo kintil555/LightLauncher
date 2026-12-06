@@ -104,7 +104,7 @@ impl Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { accent: DEFAULT_ACCENT, glass: false }
+        Self { accent: DEFAULT_ACCENT, glass: true }
     }
 }
 
@@ -135,7 +135,7 @@ pub fn load_look() -> Look {
         .filter(|a| a.len() == 3)
         .map(|a| [0, 1, 2].map(|i| a[i].as_u64().unwrap_or(0).min(255) as u8))
         .unwrap_or(DEFAULT_ACCENT);
-    Look { accent, glass: v["glass"].as_bool().unwrap_or(false) }
+    Look { accent, glass: v["glass_iced"].as_bool().unwrap_or(true) }
 }
 
 /// Writes accent + glass, leaving every other key (java path, dock) untouched.
@@ -148,7 +148,7 @@ pub fn save_look(l: Look) {
         v = serde_json::json!({});
     }
     v["accent"] = serde_json::json!(l.accent);
-    v["glass"] = serde_json::json!(l.glass);
+    v["glass_iced"] = serde_json::json!(l.glass);
     let _ = std::fs::create_dir_all(data_root());
     if let Ok(j) = serde_json::to_string_pretty(&v) {
         let _ = std::fs::write(settings_file(), j);
