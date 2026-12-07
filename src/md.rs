@@ -238,7 +238,7 @@ fn plain(toks: &[Tok]) -> String {
 
 // ---------- media ----------
 
-fn youtube_id(u: &str) -> Option<String> {
+pub fn youtube_id(u: &str) -> Option<String> {
     let take = |rest: &str| -> Option<String> {
         let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
         (!id.is_empty()).then_some(id)
@@ -284,7 +284,10 @@ fn video_card(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, url: &str) {
     let name = if yt.is_some() { "YouTube" } else { "video" };
     p.text(rect.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, format!("Play {name} video"), FontId::proportional(13.0), Color32::WHITE);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        crate::player::play(&link, "EmeraldLauncher – Video");
+        match &yt {
+            Some(id) => crate::player::play_youtube(id, "EmeraldLauncher – Video"),
+            None => crate::player::play(&link, "EmeraldLauncher – Video"),
+        }
     }
 }
 
