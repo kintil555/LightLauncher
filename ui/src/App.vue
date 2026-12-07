@@ -36,19 +36,23 @@ const crumbs = computed(() => trail.list.map((c) => (c.name === "instance" ? lab
 const accountLabel = computed(() => (app.acc.account ? `Playing as ${app.acc.account.name}` : "Sign in"));
 const sub = (i: { loader: string; version: string }) => `${loaderLabel(i.loader)} ${i.version}`;
 
-const items = [
-  { to: "/discover", name: "discover", label: "Discover", icon: "search" },
-  { to: "/", name: "home", label: "Home", icon: "home" },
-  { to: "/instances", name: "instances", label: "Instance", icon: "cube" },
-  { to: "/seedmap", name: "seedmap", label: "Seed Map", icon: "map" },
-];
+const ITEMS = {
+  discover: { to: "/discover", name: "discover", label: "Discover", icon: "search" },
+  home: { to: "/", name: "home", label: "Home", icon: "home" },
+  instances: { to: "/instances", name: "instances", label: "Instance", icon: "cube" },
+  seedmap: { to: "/seedmap", name: "seedmap", label: "Seed Map", icon: "map" },
+};
+const isBar = computed(() => app.settings.dock === 1);
+// egui order: floating = Home, Discover, Instance, Seed Map after the picker; bar = Home, Discover | Instance, Seed Map
+const items = [ITEMS.home, ITEMS.discover, ITEMS.instances, ITEMS.seedmap];
+const fade = computed(() => !isBar.value && !["home", "skins"].includes(String(route.name)));
 const active = (n: string) => (n === "instances" ? ["instances", "instance"].includes(String(route.name)) : n === "discover" ? ["discover", "project"].includes(String(route.name)) : route.name === n);
 
 // Sliding highlight behind the active dock button (egui dock_indicator): the edge it travels toward leads, the other trails.
-const itemsEl = ref<HTMLElement>();
-const pill = reactive({ l: 0, r: 0, on: false, tl: "0s", tr: "0s" });
+const dockEl = ref<HTMLElement>();
+const pill = reactive({ l: 0, r: 0, t: 0, h: 0, on: false, tl: "0s", tr: "0s" });
 function place() {
-  const wrap = itemsEl.value;
+  const wrap = dockEl.value;
   const el = wrap?.querySelector<HTMLElement>(".dbtn.on");
   if (!wrap || !el) {
     pill.on = false;
@@ -62,17 +66,33 @@ function place() {
   } else if (!pill.on) pill.tl = pill.tr = "0s";
   pill.l = l;
   pill.r = r;
+  pill.t = el.offsetTop;
+  pill.h = el.offsetHeight;
   pill.on = true;
 }
+const pillStyle = computed(() => ({
+  left: `${pill.l}px`, right: `${pill.r}px`, top: `${pill.t}px`, height: `${pill.h}px`, opacity: pill.on ? 1 : 0,
+  transition: `left ${pill.tl} cubic-bezier(.2,.8,.2,1), right ${pill.tr} cubic-bezier(.2,.8,.2,1), top .12s, height .12s, opacity .18s`,
+}));
 let ro: ResizeObserver | undefined;
+function outsideMenu(e: PointerEvent) {
+  if (menu.value && !(e.target as HTMLElement).closest(".sel")) menu.value = false;
+}
 onMounted(() => {
   ro = new ResizeObserver(() => place());
-  if (itemsEl.value) ro.observe(itemsEl.value);
+  if (dockEl.value) ro.observe(dockEl.value);
+  window.addEventListener("pointerdown", outsideMenu, true);
+  window.addEventListener("resize", place);
   void nextTick(place);
   void document.fonts?.ready.then(place);
 });
-onUnmounted(() => ro?.disconnect());
+onUnmounted(() => {
+  ro?.disconnect();
+  window.removeEventListener("pointerdown", outsideMenu, true);
+  window.removeEventListener("resize", place);
+});
 watch(() => [route.name, app.settings.dock], () => void nextTick(place));
+watch(() => app.settingsOpen, (v) => { if (v) menu.value = false; });
 
 async function toggle() {
   const i = sel.value;
@@ -104,39 +124,49 @@ async function toggle() {
       <span class="grow" data-tauri-drag-region />
       <span class="pill" :class="{ on: runningCount > 0 }"><i />{{ runningCount ? `${runningCount} running` : "No instances running" }}</span>
       <Downloads />
-      <button class="btn" title="Microsoft account" @click="app.accountOpen = true">{{ accountLabel }}</button>
-      <button class="btn" style="width: 34px; padding: 0" title="App settings" @click="app.settingsOpen = true"><Icon n="gear" :size="17" /></button>
+      <button class="btn tall" title="Microsoft account" @click="app.accountOpen = true">{{ accountLabel }}</button>
+      <button class="btn tall" style="width: 44px; padding: 0" title="App settings" @click="app.settingsOpen = true"><Icon n="gear" :size="17" /></button>
       <button class="win" @click="win.minimize()"><Icon n="min" :size="16" /></button>
       <button class="win" @click="win.toggleMaximize()"><Icon n="max" :size="14" /></button>
       <button class="win close" @click="win.close()"><Icon n="close" :size="16" /></button>
     </header>
-    <UpdateBanner />
-    <p v-if="error" class="err pad">{{ error }}</p>
-    <main class="page"><router-view /></main>
+    <main class="page" :class="{ withbar: isBar }">
+      <p v-if="error" class="err">{{ error }}</p>
+      <router-view />
+    </main>
 
-    <div class="fade" />
-    <nav class="dock glassy" :class="{ bar: app.settings.dock === 1 }">
-      <span v-if="app.settings.dock === 1" class="lbl">Instance:</span>
+    <div v-if="fade" class="fade" />
+    <nav ref="dockEl" class="dock" :class="isBar ? 'wide glassy' : 'floating'">
+      <i class="hl" :style="pillStyle" />
+      <span v-if="isBar" class="lbl">Instance:</span>
       <div class="sel" @click="menu = !menu">
-        <img v-if="sel" :src="loaderIcon(sel.loader)" width="28" height="28" alt="" />
-        <div class="grow"><div class="t">{{ sel ? ellipsize(sel.name, 20) : "No instance" }}</div><div class="muted s">{{ sel ? sub(sel) : "" }}</div></div>
-        <Icon n="chev" :size="16" />
-        <div v-if="menu" class="menu card" @mouseleave="menu = false">
+        <img :src="loaderIcon(sel?.loader ?? 'vanilla')" :width="isBar ? 28 : 30" :height="isBar ? 28 : 30" alt="" />
+        <div class="grow info">
+          <div class="s muted">{{ sel ? sub(sel) : "INSTANCE" }}</div>
+          <div class="t">{{ sel ? ellipsize(sel.name, 20) : "No instance" }}</div>
+        </div>
+        <Icon n="chev" :size="16" class="chevron" />
+        <div v-if="menu" class="menu" @click.stop>
           <div v-if="!app.instances.length" class="muted">No instances yet</div>
-          <div v-for="i in app.instances" :key="i.id" class="opt" @click.stop="setDockInstance(i.id); menu = false">
+          <div v-for="i in app.instances" :key="i.id" class="opt" :class="{ on: sel?.id === i.id }" @click="setDockInstance(i.id); menu = false">
             <img :src="loaderIcon(i.loader)" width="26" height="26" alt="" />
             <div><div>{{ ellipsize(i.name, 20) }}</div><div class="muted s">{{ sub(i) }}</div></div>
           </div>
         </div>
       </div>
-      <button class="go" :class="{ stop: selBusy }" :disabled="!sel || (selBusy && !selRunning)" :title="selBusy ? 'Stop' : 'Start'" @click="toggle"><Icon :n="selBusy ? 'stop' : 'play'" :size="18" /><template v-if="app.settings.dock === 1">{{ selBusy ? "Stop" : "Play" }}</template></button>
-      <span class="sep" />
-      <div ref="itemsEl" class="items">
-        <i class="hl" :style="{ left: pill.l + 'px', right: pill.r + 'px', opacity: pill.on ? 1 : 0, transition: `left ${pill.tl} cubic-bezier(.2,.8,.2,1), right ${pill.tr} cubic-bezier(.2,.8,.2,1), opacity .18s` }" />
-        <router-link v-for="d in items" :key="d.name" :to="d.to" class="dbtn" :class="{ on: active(d.name) }"><Icon :n="d.icon" :size="app.settings.dock === 1 ? 22 : 26" /><b>{{ d.label }}</b></router-link>
-      </div>
+      <button class="go" :class="{ stop: selBusy }" :disabled="!sel || (selBusy && !selRunning)" :title="selBusy ? 'Stop' : 'Start'" @click="toggle">
+        <Icon :n="selBusy ? 'stop' : 'play'" :size="isBar ? 18 : 28" /><template v-if="isBar">{{ selBusy ? "Stop" : "Play" }}</template>
+      </button>
+      <span v-if="isBar" class="sep" />
+      <template v-for="d in items" :key="d.name">
+        <span v-if="isBar && d.name === 'instances'" class="sep inner" />
+        <router-link :to="d.to" class="dbtn" :class="[d.name, { on: active(d.name) }]">
+          <Icon :n="d.icon" :size="isBar ? 22 : d.name === 'home' ? 32 : 24" /><b>{{ d.label }}</b>
+        </router-link>
+      </template>
     </nav>
 
+    <UpdateBanner />
     <AccountModal v-if="app.accountOpen" @close="app.accountOpen = false" />
     <SettingsModal v-if="app.settingsOpen" @close="app.settingsOpen = false" />
     <NewInstance v-if="app.newOpen" @close="app.newOpen = false" />
@@ -144,7 +174,7 @@ async function toggle() {
 </template>
 
 <style scoped>
-.shell { display: grid; grid-template-rows: auto auto 1fr; height: 100%; }
+.shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
 .top { display: flex; gap: 8px; align-items: center; height: 60px; padding: 0 12px 0 18px; background: var(--panel); position: relative; z-index: 5; }
 .name { font-size: 20px; margin-right: 8px; }
 .circ { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--card-hover) 85%, #000), color-mix(in srgb, var(--card-hover) 70%, var(--card))); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); transition: filter .12s; }
@@ -161,33 +191,65 @@ async function toggle() {
 .win { width: 44px; height: 36px; display: grid; place-items: center; border: 0; background: transparent; border-radius: 8px; }
 .win:hover { background: var(--card-hover); }
 .win.close:hover { background: var(--danger); }
-.pad { padding: 0 16px; margin: 4px 0; }
-.page { overflow: auto; padding: 8px 18px 120px; }
-
-.dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel); border: 1px solid var(--card-hover); border-radius: 22px; z-index: 6; }
-.dock.bar { left: 0; right: 0; bottom: 0; transform: none; border-radius: 0; border: 0; border-top: 1.5px solid var(--accent); height: 66px; padding: 0 28px; background: var(--panel); }
-.lbl { background: var(--card); border-radius: 12px; padding: 7px 18px; }
-.sel { position: relative; display: flex; align-items: center; gap: 10px; min-width: 214px; height: 46px; padding: 0 14px; background: var(--card); border: 1px solid var(--card-hover); border-radius: 12px; cursor: pointer; }
-.sel:hover { border-color: var(--accent); }
-.t { font-size: 14px; } .s { font-size: 11px; }
-.menu { position: absolute; left: 0; bottom: 54px; width: 260px; max-height: 320px; overflow: auto; display: grid; gap: 4px; z-index: 9; background: var(--modal); }
-.opt { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px; }
-.opt:hover { background: var(--card-hover); }
-.go { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 54px; padding: 0 16px; white-space: nowrap; height: 46px; border: 1px solid rgba(0,0,0,.27); border-radius: 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.27), inset 0 0 0 2px rgba(255,255,255,.08), inset 0 1.5px 0 rgba(255,255,255,.22); color: var(--on-accent); font-size: 16px; font-weight: 600; transition: transform .12s, filter .12s; }
-.go:hover:not(:disabled) { transform: scale(1.05); filter: brightness(1.12); }
-.go.stop { background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 78%, #000), color-mix(in srgb, var(--danger) 58%, #fff)); color: #fff; }
-.go:disabled { opacity: .45; }
-.sep { width: 1px; height: 28px; background: rgba(255, 255, 255, .2); }
+.page { overflow: auto; padding: 26px 32px 110px; min-height: 0; }
+.page.withbar { padding-bottom: 92px; }
 .fade { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; pointer-events: none; z-index: 5; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 92%, transparent)); }
 html.glass .fade { display: none; }
-.items { position: relative; display: flex; gap: 6px; }
-.hl { position: absolute; top: 4px; bottom: 4px; border-radius: 16px; pointer-events: none; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 0 1px rgba(255,255,255,.27), inset 0 0 0 2px rgba(255,255,255,.08), inset 0 1.5px 0 rgba(255,255,255,.22); }
-.dock.bar .hl { top: 1px; bottom: 1px; border-radius: 14px; }
-.dbtn { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 100px; height: 66px; padding: 4px 14px; border-radius: 16px; text-decoration: none; color: var(--text); border: 1px solid transparent; transition: transform .12s, color .22s, border-color .12s, background .12s, box-shadow .12s; }
-.dbtn b { font-size: 12px; font-weight: 500; }
-.dock.bar .dbtn { min-width: 100px; height: 52px; border-radius: 14px; }
-.dbtn:hover:not(.on) { transform: scale(1.1); background: linear-gradient(135deg, var(--card-hover), var(--card)); border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent); }
-.dock.bar .dbtn:hover:not(.on) { transform: none; background: rgba(255,255,255,.1); border-color: transparent; box-shadow: none; }
-.dbtn.on { color: var(--on-accent); }
+
+.dock { position: fixed; display: flex; align-items: center; z-index: 6; }
+/* default: separate floating buttons, no panel behind them (centre line 62px above the bottom) */
+.dock.floating { left: 50%; bottom: 18px; height: 88px; transform: translateX(-50%); white-space: nowrap; }
+.dock.wide { left: 0; right: 0; bottom: 0; height: 66px; padding: 0 28px; background: var(--panel); border-top: 1.5px solid var(--accent); }
+.dock.wide::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 16px; pointer-events: none; background: linear-gradient(color-mix(in srgb, var(--accent) 22%, transparent), transparent); }
+
+.lbl { width: 108px; height: 34px; margin-right: 8px; display: grid; place-items: center; flex: none; font-size: 13px; border: 1px solid var(--card-hover); border-radius: 12px; background: linear-gradient(135deg, color-mix(in srgb, var(--card) 60%, var(--card-hover)), color-mix(in srgb, var(--card) 70%, var(--bg))); }
+.sel { position: relative; display: flex; align-items: center; gap: 10px; flex: none; cursor: pointer; background: linear-gradient(135deg, color-mix(in srgb, var(--card) 60%, var(--card-hover)), color-mix(in srgb, var(--card) 70%, var(--bg))); border: 1px solid transparent; transition: border-color .12s; }
+.floating .sel { width: 230px; height: 58px; margin-right: 8px; padding: 0 14px; border-radius: 16px; }
+.wide .sel { width: 214px; height: 46px; margin-right: 24px; padding: 0 12px; border-radius: 12px; border-color: var(--card-hover); }
+.sel:hover { border-color: color-mix(in srgb, var(--accent) 70%, var(--card-hover)); }
+.info { display: flex; flex-direction: column; overflow: hidden; white-space: nowrap; }
+.wide .info { flex-direction: column-reverse; }
+.t { font-size: 14px; line-height: 1.35; }
+.s { font-size: 11px; line-height: 1.35; }
+.floating .chevron { transform: rotate(180deg); color: var(--muted); }
+.menu { position: absolute; left: 0; bottom: calc(100% + 8px); width: 100%; min-width: 216px; max-height: 256px; overflow: auto; display: grid; gap: 4px; padding: 8px; z-index: 9; cursor: default; background: var(--popup); border: 1px solid var(--card-hover); border-radius: 12px; box-shadow: 0 10px 28px rgba(0,0,0,.45); }
+.opt { display: flex; gap: 10px; align-items: center; min-height: 42px; padding: 2px 8px; border-radius: 10px; cursor: pointer; }
+.opt:hover { background: rgba(255,255,255,.09); }
+.opt.on { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+
+.go { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; white-space: nowrap; color: var(--on-accent); font-size: 19px; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 0 1px rgba(255,255,255,.27), inset 0 0 0 2px rgba(255,255,255,.08), inset 0 1.5px 0 rgba(255,255,255,.22); transition: transform .12s, filter .12s; }
+.floating .go { width: 76px; height: 58px; margin-right: 18px; border-radius: 16px; }
+.wide .go { width: 132px; height: 50px; margin-right: 34px; border-radius: 12px; }
+.go:hover:not(:disabled) { filter: brightness(1.12); }
+.floating .go:hover:not(:disabled) { transform: scale(1.1); }
+.go.stop { background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 78%, #000), color-mix(in srgb, var(--danger) 58%, #fff)); color: #fff; }
+.go:disabled { background: linear-gradient(135deg, var(--card-hover), var(--card)); color: var(--muted); box-shadow: none; cursor: default; }
+.sep { width: 1px; height: 44px; flex: none; background: var(--card-hover); margin-right: 34px; }
+.sep.inner { margin: 0 12px 0 11px; }
+
+.hl { position: absolute; pointer-events: none; border-radius: 16px; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 0 1px rgba(255,255,255,.27), inset 0 0 0 2px rgba(255,255,255,.08), inset 0 1.5px 0 rgba(255,255,255,.22); }
+.wide .hl { border-radius: 14px; }
+.dbtn { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; flex: none; text-decoration: none; color: var(--text); border: 1px solid transparent; transition: transform .12s, color .22s, border-color .12s, background .12s, box-shadow .12s; }
+.dbtn b { font-size: 11px; font-weight: 500; }
+.floating .dbtn { width: 108px; height: 58px; margin: 0 18px 0 0; border-radius: 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--card) 60%, var(--card-hover)), color-mix(in srgb, var(--card) 70%, var(--bg))); gap: 1px; }
+.floating .dbtn.home { width: 118px; height: 80px; margin-right: 24px; }
+.floating .dbtn.home b { font-size: 13px; }
+.floating .dbtn.seedmap { margin-right: 0; }
+.floating .dbtn:hover:not(.on) { transform: scale(1.12); border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent); }
+html.glass .floating .dbtn, html.glass .floating .sel { background: rgba(255,255,255,.08); backdrop-filter: blur(14px) saturate(1.15); }
+.wide .dbtn { height: 50px; border-radius: 14px; }
+.wide .dbtn b { font-size: 12px; }
+.wide .dbtn.home { width: 84px; margin-right: 6px; }
+.wide .dbtn.discover { width: 120px; }
+.wide .dbtn.instances { width: 100px; margin-right: 6px; }
+.wide .dbtn.seedmap { width: 110px; }
+.wide .dbtn:hover:not(.on) { background: rgba(255,255,255,.1); }
+.dbtn.on, .floating .dbtn.on { color: var(--on-accent); background: transparent; backdrop-filter: none; }
+@media (max-width: 980px) {
+  .lbl { display: none; }
+  .dock.wide { padding: 0 14px; }
+  .wide .go { margin-right: 20px; }
+  .sep { margin-right: 20px; }
+}
 @media (max-width: 1000px) { .name { display: none; } }
 </style>

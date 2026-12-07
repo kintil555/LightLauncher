@@ -149,7 +149,12 @@ export const restartApp = () => invoke<void>("restart_app");
 export const appVersion = () => invoke<string>("app_version");
 
 // ---------- instance extras ----------
-export const lastWorld = (id: string) => invoke<{ name: string; icon: string | null } | null>("last_world", { id });
+export interface Thumb { stamp: number; label: string; width: number; height: number; rgb: string }
+export const instanceThumb = (id: string) => invoke<Thumb | null>("instance_thumb", { id });
+export const loaderPreferred = (list: string[]) => invoke<string>("loader_preferred", { list });
+export const pathExists = (path: string) => invoke<boolean>("path_exists", { path });
+export const defaultRoot = () => invoke<string>("default_root");
+export const migrationTarget = (picked: string) => invoke<{ path: string; error: string | null }>("migration_target", { picked });
 export const contentToggle = (id: string, folder: Folder, name: string) => invoke<void>("content_toggle", { id, folder, name });
 export const contentDelete = (id: string, folder: Folder, name: string) => invoke<void>("content_delete", { id, folder, name });
 

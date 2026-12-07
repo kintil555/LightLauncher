@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { gameVersions, instanceWorlds, mapHide, mapShow, type World } from "../api";
 import { app } from "../app";
+import Select from "../components/Select.vue";
 
 // WKD World Explorer in a native child webview (an iframe cannot fill the site's seed form).
 // The seed / version travel in the URL fragment; an init script inside the page reads them.
@@ -14,6 +15,7 @@ const versions = ref<string[]>([]);
 const pickInst = ref("");
 const worlds = ref<World[]>([]);
 const source = ref("");
+const worldSel = ref(-1);
 const error = ref("");
 let applied: { seed: string; version: string } | null = null;
 let ro: ResizeObserver | undefined;
@@ -46,9 +48,12 @@ function load() {
 }
 
 async function pickInstance() {
+  await nextTick();
+  worldSel.value = -1;
   worlds.value = pickInst.value ? await instanceWorlds(pickInst.value) : [];
 }
 function pickWorld(i: number) {
+  worldSel.value = i;
   const w = worlds.value[i];
   if (!w) return;
   if (w.seed) {
@@ -101,12 +106,9 @@ watch(version, () => {
       <label>Seed</label>
       <input v-model="seed" class="inp" placeholder="number or text" @input="source = ''" @keydown.enter="load" />
       <button class="btn" @click="load">Load</button>
-      <select v-model="version" class="inp"><option value="">Latest</option><option v-for="v in versions" :key="v" :value="v">{{ v }}</option></select>
-      <select v-model="pickInst" class="inp" @change="pickInstance"><option value="">From instance…</option><option v-for="i in app.instances" :key="i.id" :value="i.id">{{ i.name }}</option></select>
-      <select v-if="pickInst" class="inp" @change="pickWorld(Number(($event.target as HTMLSelectElement).value))">
-        <option value="" disabled selected>{{ worlds.length ? "World…" : "No worlds" }}</option>
-        <option v-for="(w, i) in worlds" :key="w.name" :value="i">{{ w.name }}  {{ w.version ?? "" }}</option>
-      </select>
+      <Select v-model="version" :options="[{ value: '', label: 'Latest' }, ...versions.map((v) => ({ value: v, label: v }))]" />
+      <Select v-model="pickInst" placeholder="From instance…" :options="app.instances.map((i) => ({ value: i.id, label: i.name }))" @update:model-value="pickInstance" />
+      <Select v-if="pickInst" v-model="worldSel" :placeholder="worlds.length ? 'World…' : 'No worlds'" :options="worlds.map((w, i) => ({ value: i, label: `${w.name}  ${w.version ?? ''}` }))" @update:model-value="pickWorld(Number($event))" />
     </div>
     <p v-if="error" class="err">{{ error }}</p>
     <div ref="area" class="area card" />

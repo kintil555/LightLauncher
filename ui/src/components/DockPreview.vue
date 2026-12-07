@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { useId } from "vue";
 // Miniature window with the chosen dock layout (port of `mini_dock` / `pref_card` from the egui settings).
 defineProps<{ variant: 0 | 1; glass?: boolean }>();
+const uid = useId();
 
 const W = 300, H = 110;
 const IDLE = "#34363c", GREY = "#c8c8c8";
@@ -45,15 +47,21 @@ const sepAt = [10 + 25 + 57 + 38, 10 + 25 + 57 + 38 + 8 + 25 + 35 + 1];
 
 <template>
   <svg :viewBox="`0 0 ${W} ${H}`" class="mini" aria-hidden="true">
-    <rect :width="W" :height="H" fill="#16181c" />
+    <defs>
+      <linearGradient :id="uid" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c1846" /><stop offset="1" stop-color="#081834" /></linearGradient>
+    </defs>
+    <rect :width="W" :height="H" :fill="glass ? `url(#${uid})` : '#16181c'" />
+    <g v-if="glass" opacity=".35">
+      <circle cx="54" cy="28" r="60" fill="var(--accent)" /><circle cx="246" cy="16" r="52" fill="#965aff" /><circle cx="180" cy="100" r="64" fill="#2896ff" />
+    </g>
     <!-- title bar -->
-    <rect :width="W" height="13" fill="#1d1f23" />
+    <rect :width="W" height="13" :fill="glass ? 'rgba(255,255,255,.1)' : '#1d1f23'" />
     <rect x="5" y="3" width="7" height="7" rx="2" fill="var(--accent)" />
     <rect x="15" y="5" width="34" height="3" rx="1" fill="#c8c8c8" />
     <rect :x="W - 44" y="3.5" width="38" height="6" rx="3" fill="#34363c" />
     <!-- content rows -->
     <g v-for="i in 2" :key="i">
-      <rect x="10" :y="20 + (i - 1) * 26" :width="W - 20" height="21" rx="5" fill="#27292e" />
+      <rect x="10" :y="20 + (i - 1) * 26" :width="W - 20" height="21" rx="5" :fill="glass ? 'rgba(255,255,255,.12)' : '#27292e'" />
       <rect x="15" :y="25 + (i - 1) * 26" width="11" height="11" rx="3" fill="#8a8a8a" />
       <rect x="31" :y="25 + (i - 1) * 26" width="40" height="3" rx="1" fill="var(--accent)" />
       <rect x="31" :y="31 + (i - 1) * 26" width="70" height="2.5" rx="1" fill="#969696" />

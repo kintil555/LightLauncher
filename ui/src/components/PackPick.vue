@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 import { installModpack, projectVersionsAll, versionLabel, type ProjVersion } from "../api";
 import Modal from "./Modal.vue";
+import Select from "./Select.vue";
 
 /** Version chooser for installing (or updating, `update` = instance id) a modpack. */
 const props = defineProps<{ project: string; update?: string }>();
@@ -36,7 +37,7 @@ async function go() {
     <p v-else-if="!versions" class="muted">Loading versions…</p>
     <p v-else-if="!versions.length" class="muted">No versions published.</p>
     <template v-else>
-      <select v-model="sel" class="inp"><option v-for="(v, i) in versions" :key="v.id" :value="i">{{ versionLabel(v) }}</option></select>
+      <Select v-model="sel" label="Version" :options="versions.map((v, i) => ({ value: i, label: versionLabel(v) }))" />
       <div class="row"><button class="btn accent" @click="go">{{ update ? "Update" : "Install" }}</button></div>
     </template>
   </Modal>

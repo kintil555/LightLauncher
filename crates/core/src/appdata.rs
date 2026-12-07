@@ -36,7 +36,7 @@ fn remove_path(p: &Path) -> std::io::Result<()> {
     }
 }
 
-fn is_effectively_empty(dir: &Path) -> bool {
+pub fn is_effectively_empty(dir: &Path) -> bool {
     match std::fs::read_dir(dir) {
         Ok(rd) => rd.flatten().all(|e| e.file_name() == POINTER_NAME),
         Err(_) => !dir.exists(),

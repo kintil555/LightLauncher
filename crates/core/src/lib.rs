@@ -20,6 +20,7 @@ pub mod seedgen;
 pub mod settings;
 pub mod skins;
 pub mod store;
+pub mod thumb;
 pub mod updater;
 
 pub use notify::Notify;

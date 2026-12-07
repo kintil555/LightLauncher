@@ -1,7 +1,7 @@
 //! Tauri shell. Every command is a thin wrapper over `lightlauncher-core`; blocking work runs on
 //! Tauri's async runtime threads (`async` commands + `spawn_blocking`) so the UI never freezes.
 //! Long jobs (downloads, launch) run on core threads and report through the `progress` event.
-use lightlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, runtime, settings, skins, store, updater, Notify};
+use lightlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, runtime, settings, skins, store, thumb, updater, Notify};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,6 +105,11 @@ fn loader_list() -> Vec<(String, String)> {
 #[tauri::command]
 async fn loader_versions(loader: String, mc: String) -> Result<Vec<String>, String> {
     blocking(move || loader::versions(&loader, &mc)).await
+}
+
+#[tauri::command]
+fn loader_preferred(list: Vec<String>) -> String {
+    loader::preferred(&list)
 }
 
 // ---------- Instances ----------
@@ -453,6 +458,30 @@ fn migration_state(state: State<'_, AppState>) -> appdata::Mig {
     state.mig.lock().unwrap().clone()
 }
 
+#[tauri::command]
+fn path_exists(path: String) -> bool {
+    std::path::Path::new(&path).is_file()
+}
+
+#[tauri::command]
+fn default_root() -> String {
+    store::default_root().to_string_lossy().to_string()
+}
+
+#[derive(Serialize)]
+struct MoveTarget {
+    path: String,
+    error: Option<String>,
+}
+
+/// Where a picked folder would move the data to (a non-empty folder gets its own sub folder) and why not, if invalid.
+#[tauri::command]
+fn migration_target(picked: String) -> MoveTarget {
+    let p = std::path::PathBuf::from(picked);
+    let t = if appdata::is_effectively_empty(&p) { p } else { p.join("EmeraldLauncher") };
+    MoveTarget { error: appdata::validate(&store::root(), &t).err(), path: t.to_string_lossy().to_string() }
+}
+
 #[derive(Serialize)]
 struct Locations {
     data: String,
@@ -533,26 +562,18 @@ fn app_version(app: AppHandle) -> String {
 
 // ---------- Instance extras ----------
 
-#[derive(Serialize)]
-struct LastWorld {
-    name: String,
-    icon: Option<String>,
-}
-
 /// Most recently played world of an instance (name + icon.png as data URL), for the Home cards.
-#[tauri::command]
-fn last_world(id: String) -> Option<LastWorld> {
-    use base64::Engine;
-    let w = nbt::instance_worlds(&store::instance_dir(&id)).into_iter().next()?;
-    let icon = std::fs::read(w.folder.join("icon.png")).ok().map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
-    Some(LastWorld { name: w.name, icon })
-}
-
 fn content_path(id: &str, folder: &str, name: &str) -> Result<std::path::PathBuf, String> {
     if !["mods", "resourcepacks", "shaderpacks", "datapacks", "saves"].contains(&folder) || name.contains(['/', '\\']) || name.starts_with('.') || name.is_empty() {
         return Err("Invalid path".into());
     }
     Ok(store::instance_dir(id).join(folder).join(name))
+}
+
+#[tauri::command]
+async fn instance_thumb(id: String) -> Result<Option<thumb::Thumb>, String> {
+    let version = store::load().into_iter().find(|i| i.id == id).map(|i| i.version).unwrap_or_default();
+    blocking(move || Ok(thumb::render(&store::instance_dir(&id), &version))).await
 }
 
 /// Enables / disables a mod or pack by adding / removing the `.disabled` suffix.
@@ -881,7 +902,11 @@ pub fn run() {
             install_update,
             restart_app,
             app_version,
-            last_world,
+            instance_thumb,
+            loader_preferred,
+            path_exists,
+            default_root,
+            migration_target,
             content_toggle,
             content_delete,
             read_file_b64,

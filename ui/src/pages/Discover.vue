@@ -6,6 +6,7 @@ import { curseforgeAvailable, importModpack, installContent, pickFile, searchPro
 import { app } from "../app";
 import InstallPick from "../components/InstallPick.vue";
 import PackPick from "../components/PackPick.vue";
+import Select from "../components/Select.vue";
 import { fmtNum, loaderLabel } from "../lib/format";
 
 const PER_PAGE = 10;
@@ -29,6 +30,12 @@ if (route.query.type) ptype.value = String(route.query.type);
 
 const inst = computed(() => app.instances.find((i) => i.id === target.value));
 const pages = computed(() => Math.max(1, Math.ceil(hits.value.length / PER_PAGE)));
+/** Up to five page numbers around the current one (egui `pager`). */
+const nums = computed(() => {
+  const hi = Math.min(Math.max(0, page.value - 2) + 5, pages.value);
+  const lo = Math.max(0, hi - 5);
+  return Array.from({ length: hi - lo }, (_, i) => lo + i);
+});
 const shown = computed(() => hits.value.slice(page.value * PER_PAGE, (page.value + 1) * PER_PAGE));
 
 onMounted(async () => {
@@ -86,10 +93,7 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
     <div class="tabs-row">
       <button v-for="t in types" :key="t[0]" class="chip" :class="{ on: ptype === t[0] }" @click="ptype = t[0]">{{ t[1] }}</button>
       <span class="grow" />
-      <select v-model="target" class="inp">
-        <option value="">Any version</option>
-        <option v-for="i in app.instances" :key="i.id" :value="i.id">{{ i.name }} ({{ i.version }} · {{ loaderLabel(i.loader) }})</option>
-      </select>
+      <Select v-model="target" :options="[{ value: '', label: 'Any version' }, ...app.instances.map((i) => ({ value: i.id, label: `${i.name} (${i.version} · ${loaderLabel(i.loader)})` }))]" />
     </div>
     <form class="row bar-row" @submit.prevent="run">
       <input v-model="q" class="inp grow" :placeholder="ptype === 'modpack' ? 'Search modpacks' : 'Search Modrinth & CurseForge'" />
@@ -101,18 +105,23 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
     <p v-if="note" class="ok">{{ note }}</p>
     <p v-if="busy" class="muted">Searching…</p>
     <p v-else-if="!hits.length && !error" class="muted">Nothing found for this version and loader.</p>
-    <div v-if="hits.length > PER_PAGE" class="row pager">
-      <button class="btn" :disabled="page === 0" @click="page--">‹</button><span>Page {{ page + 1 }} / {{ pages }}</span><button class="btn" :disabled="page + 1 >= pages" @click="page++">›</button>
+    <div v-if="hits.length" class="row pager">
+      <button class="btn" :disabled="page === 0" @click="page--">‹ Prev</button>
+      <button v-for="n in nums" :key="n" class="chip" :class="{ on: n === page }" @click="page = n">{{ n + 1 }}</button>
+      <button class="btn" :disabled="page + 1 >= pages" @click="page++">Next ›</button>
+      <span class="muted">{{ hits.length }} results  •  page {{ page + 1 }} of {{ pages }}</span>
     </div>
     <div class="list">
       <article v-for="h in shown" :key="h.id" class="card hit">
         <img v-if="h.icon" :src="h.icon" width="56" height="56" loading="lazy" alt="" />
         <div v-else class="ph" />
         <div class="grow">
-          <strong class="link" @click="open(h)">{{ h.title }}</strong> <span class="muted">by {{ h.author }} · <Icon n="download" :size="12" /> {{ fmtNum(h.downloads) }}</span>
-          <div class="muted">{{ h.desc }}</div>
+          <strong class="link" title="View description" @click="open(h)">{{ h.title }}</strong>
+          <div class="muted by">by {{ h.author }} · <Icon n="download" :size="12" /> {{ fmtNum(h.downloads) }}</div>
+          <div class="desc">{{ h.desc }}</div>
         </div>
-        <button class="btn accent" @click="install(h)"><Icon n="download" :size="16" />Install</button>
+        <button class="btn tall" style="width: 72px" @click="open(h)">Details</button>
+        <button class="btn accent tall" style="width: 104px" @click="install(h)"><Icon n="download" :size="16" />Install</button>
       </article>
     </div>
     <InstallPick v-if="pick" :project="pick.id" :title="pick.title" :ptype="pick.ptype || ptype" @close="pick = null" @done="(m: string) => (note = m)" />
@@ -121,12 +130,13 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
 </template>
 
 <style scoped>
-.head h2 { margin: 0; }
 .bar-row, .pager { margin-bottom: 12px; }
 .small { font-size: 11px; }
 .list { display: grid; gap: 8px; }
-.hit { display: flex; gap: 12px; align-items: center; }
+.hit { display: flex; gap: 12px; align-items: center; padding: 18px; }
 .hit img, .ph { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; background: var(--card-hover); flex: none; }
-.link { cursor: pointer; }
-.link:hover { color: var(--accent); }
+.link { cursor: pointer; font-size: 16px; font-weight: 500; color: var(--accent); }
+.by { font-size: 12.5px; }
+.desc { font-size: 13.5px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.link:hover { text-decoration: underline; }
 </style>

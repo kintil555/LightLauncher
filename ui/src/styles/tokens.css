@@ -15,6 +15,7 @@
   --accent-dim: rgb(22 174 85);
   --on-accent: #0b1410;
   --modal: rgb(29 31 35);
+  --popup: rgb(29 31 35);
   --radius: 12px;
   --font: "Inter", system-ui, sans-serif;
   --font-mc: "MinecraftFive", "Inter", sans-serif;
@@ -44,13 +45,14 @@ html.glass .btn:not(.accent):not(.danger) { background: rgba(255, 255, 255, .08)
 
 .inp, select.inp { background: var(--card); color: var(--text); border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; }
 .row { display: flex; gap: 8px; align-items: center; }
-.bar { height: 6px; border-radius: 3px; background: var(--card-hover); overflow: hidden; }
-.bar > i { display: block; height: 100%; background: var(--accent); transition: width .15s; }
+/* never name this `.bar`: the dock and toolbars use that word and would be clipped to 6px */
+.progress { height: 8px; flex: none; border-radius: 4px; background: var(--card-hover); overflow: hidden; }
+.progress > i { display: block; height: 100%; background: var(--accent); transition: width .15s; }
 .err { color: var(--danger); }
 
 /* Frosted glass look (Preferences > Glass). backdrop-filter only on the bars/modals: never on an ancestor of a
    video iframe, a compositing layer there makes WebView2 flash black while scrolling. */
-html.glass { --bg: rgb(16 18 36); --panel: rgba(255, 255, 255, .07); --card: rgba(255, 255, 255, .08); --card-hover: rgba(255, 255, 255, .17); --modal: rgba(16, 18, 30, .82); }
+html.glass { --bg: rgb(16 18 36); --panel: rgba(255, 255, 255, .07); --card: rgba(255, 255, 255, .08); --card-hover: rgba(255, 255, 255, .17); --modal: rgba(16, 18, 30, .82); --popup: rgba(16, 18, 30, .96); }
 html.glass body { background: linear-gradient(rgba(10, 12, 24, .35), rgba(10, 12, 24, .35)), url("/glass_bg.jpg") center / cover fixed, var(--bg); }
 html.glass .glassy { backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); }
 .tabs-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
@@ -62,3 +64,8 @@ html.glass .glassy { backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop
 .ok { color: var(--accent); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--card-hover); border-radius: 4px; }
+.btn.tall { height: 36px; min-width: 44px; }
+h2 { font-size: 26px; font-weight: 600; margin: 0; }
+input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
+.spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--card-hover); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

@@ -12,9 +12,10 @@ export function fmtNum(n: number): string {
 export const ellipsize = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) + "…" : s);
 const TILE = ["#78beff", "#96dcc8", "#beaaff", "#ffbe96", "#ffaabe", "#c8e18c"];
 export function tileColor(name: string): string {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return TILE[h % TILE.length];
+  // same hash as egui `tile_color`, so every instance keeps its colour
+  let h = 7n;
+  for (const b of new TextEncoder().encode(name)) h = BigInt.asUintN(64, h * 31n + BigInt(b));
+  return TILE[Number(h % BigInt(TILE.length))];
 }
 export const loaderIcon = (l: string) => `/loaders/${["fabric", "quilt", "forge", "neoforge"].includes(l) ? l : "vanilla"}.png`;
 export const loaderLabel = (l: string) => ({ vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" } as Record<string, string>)[l] ?? "Vanilla";

@@ -1,7 +1,12 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from "vue";
 import Icon from "./Icon.vue";
 defineProps<{ title: string; width?: number }>();
 const emit = defineEmits<{ close: [] }>();
+// Esc closes, like the egui modal (an open dropdown consumes Esc first).
+const esc = (e: KeyboardEvent) => { if (e.key === "Escape") emit("close"); };
+onMounted(() => window.addEventListener("keydown", esc));
+onUnmounted(() => window.removeEventListener("keydown", esc));
 </script>
 
 <template>
@@ -16,7 +21,7 @@ const emit = defineEmits<{ close: [] }>();
 </template>
 
 <style scoped>
-.veil { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .45); display: grid; place-items: center; }
+.veil { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .63); display: grid; place-items: center; }
 .modal { max-width: 94vw; max-height: 86vh; overflow: auto; background: var(--modal); border: 1px solid var(--card-hover); border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
-h3 { margin: 0; }
+h3 { margin: 0; font-size: 18px; color: var(--accent); }
 </style>

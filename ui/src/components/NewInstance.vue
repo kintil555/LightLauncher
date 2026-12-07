@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { createInstance, gameVersions, installContent, loaderList, loaderVersions, type VersionEntry } from "../api";
+import { createInstance, gameVersions, installContent, loaderList, loaderPreferred, loaderVersions, type VersionEntry } from "../api";
 import { refreshApp } from "../app";
 import Modal from "./Modal.vue";
+import Select from "./Select.vue";
 
 /** `pending`: content to install into the new instance as soon as it exists (Discover > Install > New instance). */
 const props = defineProps<{ pending?: { project: string; title: string; ptype: string } }>();
@@ -20,6 +21,7 @@ const loader = ref("vanilla");
 const loaderVer = ref("");
 const loaderVers = ref<string[]>([]);
 const creating = ref(false);
+const loadingLoader = ref(false);
 
 const kinds: [string, string][] = [["release", "Release"], ["snapshot", "Snapshot"], ["old_beta", "Old Beta"], ["old_alpha", "Old Alpha"]];
 const shown = computed(() => versions.value.filter((v) => v.kind === kind.value));
@@ -38,14 +40,18 @@ watch([loader, version], async () => {
   loaderVer.value = "";
   if (loader.value === "vanilla" || !version.value) return;
   const want = loader.value;
+  loadingLoader.value = true;
+  error.value = "";
   try {
     const v = await loaderVersions(want, version.value);
     if (want === loader.value) {
       loaderVers.value = v;
-      loaderVer.value = v[0] ?? "";
+      loaderVer.value = await loaderPreferred(v);
     }
   } catch (e) {
     error.value = String(e);
+  } finally {
+    if (want === loader.value) loadingLoader.value = false;
   }
 });
 
@@ -68,13 +74,21 @@ async function create() {
 </script>
 
 <template>
-  <Modal title="New instance" @close="emit('close')">
-    <input v-model="name" class="inp" placeholder="Name" />
-    <div class="tabs-row"><button v-for="k in kinds" :key="k[0]" class="chip" :class="{ on: kind === k[0] }" @click="kind = k[0]">{{ k[1] }}</button></div>
-    <select v-model="version" class="inp"><option v-for="v in shown" :key="v.id" :value="v.id">{{ v.id }}</option></select>
-    <div class="tabs-row"><button v-for="l in loaders" :key="l[0]" class="chip" :class="{ on: loader === l[0] }" @click="loader = l[0]">{{ l[1] }}</button></div>
-    <select v-if="loader !== 'vanilla'" v-model="loaderVer" class="inp"><option v-for="v in loaderVers" :key="v" :value="v">{{ v }}</option></select>
+  <Modal title="New instance" :width="380" @close="emit('close')">
+    <label class="field">Name<input v-model="name" class="inp" placeholder="My instance" /></label>
+    <Select v-model="kind" label="Type" :options="kinds.map((k) => ({ value: k[0], label: k[1] }))" />
+    <Select v-model="version" label="Version" placeholder="loading…" :options="shown.map((v) => ({ value: v.id, label: v.id }))" />
+    <Select v-model="loader" label="Loader" :options="loaders.map((l) => ({ value: l[0], label: l[1] }))" />
+    <template v-if="loader !== 'vanilla'">
+      <p v-if="loadingLoader" class="muted">Loading loader versions…</p>
+      <p v-else-if="!loaderVers.length" class="err">Not available for this Minecraft version.</p>
+      <Select v-else v-model="loaderVer" label="Loader version" :options="loaderVers.map((v) => ({ value: v, label: v }))" />
+    </template>
     <p v-if="error" class="err">{{ error }}</p>
     <div class="row"><button class="btn accent" :disabled="!ready" @click="create">Create &amp; download</button></div>
   </Modal>
 </template>
+
+<style scoped>
+.field { display: grid; gap: 6px; }
+</style>
