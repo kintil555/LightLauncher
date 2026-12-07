@@ -276,6 +276,7 @@ fn video_card(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, url: &str) {
         // Playing inline: the WebView child sits exactly on this rect while it is fully visible.
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::BLACK);
+        crate::player::inline_seen(&key);
         let clip = ui.clip_rect();
         let layer = ui.layer_id();
         let uncovered = [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom(), rect.center()]
@@ -283,18 +284,7 @@ fn video_card(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, url: &str) {
             .all(|p| ctx.layer_id_at(*p).map(|l| l == layer).unwrap_or(true));
         if clip.contains_rect(rect) && uncovered {
             crate::player::inline_place(&key, rect);
-        } else {
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Paused", FontId::proportional(14.0), MUTED);
         }
-        ui.horizontal(|ui| {
-            if ui.small_button("✕ Close video").clicked() {
-                crate::player::inline_stop();
-            }
-            if ui.small_button("Open in browser").clicked() {
-                crate::player::inline_stop();
-                crate::store::open_url(&link);
-            }
-        });
         return;
     }
     let thumb = yt.as_ref().and_then(|id| icons.url_px(ctx, &format!("https://img.youtube.com/vi/{id}/mqdefault.jpg"), 640));

@@ -17,6 +17,13 @@ thread_local! {
     static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
     /// Where the playing card was drawn this frame (points), if fully visible.
     static PLACED: RefCell<Option<(String, egui::Rect)>> = const { RefCell::new(None) };
+    /// Key of the playing card if it was drawn this frame at all (even scrolled partly out of view).
+    static SEEN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Called by the card every frame it is drawn, visible or not: a scrolled-away video keeps playing.
+pub fn inline_seen(key: &str) {
+    SEEN.with(|s| *s.borrow_mut() = Some(key.to_string()));
 }
 
 /// True when videos can play inside the launcher window.
@@ -129,11 +136,12 @@ pub fn inline_place(key: &str, rect: egui::Rect) {
 /// Moves / shows / hides the inline player to match this frame. Call once per frame after the UI is built.
 pub fn sync(frame: &eframe::Frame, ctx: &egui::Context) {
     let placed = PLACED.with(|p| p.borrow_mut().take());
+    let seen = SEEN.with(|s| s.borrow_mut().take());
     let active = ACTIVE.with(|a| a.borrow().as_ref().map(|a| (a.key.clone(), a.url.clone())));
     #[cfg(windows)]
-    win::sync(frame, ctx, active, placed);
+    win::sync(frame, ctx, active, placed, seen);
     #[cfg(not(windows))]
-    let _ = (frame, ctx, active, placed);
+    let _ = (frame, ctx, active, placed, seen);
 }
 
 #[cfg(windows)]
@@ -230,7 +238,7 @@ mod win {
         wry::Rect { position: PhysicalPosition::new(x, y).into(), size: PhysicalSize::new(w, h).into() }
     }
 
-    pub fn sync(frame: &eframe::Frame, ctx: &egui::Context, active: Option<(String, String)>, placed: Option<(String, egui::Rect)>) {
+    pub fn sync(frame: &eframe::Frame, ctx: &egui::Context, active: Option<(String, String)>, placed: Option<(String, egui::Rect)>, seen: Option<String>) {
         INLINE.with(|slot| {
             let mut slot = slot.borrow_mut();
             let Some((key, url)) = active else {
@@ -288,11 +296,17 @@ mod win {
                     inl.last_seen = Instant::now();
                 }
                 None => {
+                    let drawn = seen.as_deref() == Some(key.as_str());
                     if inl.visible {
-                        // scrolled away, covered by a dialog or the page changed: pause and hide
-                        let _ = inl.view.evaluate_script("window.lbCmd&&lbCmd('pauseVideo');var m=document.querySelector('video');if(m)m.pause();");
+                        // scrolled partly out / covered: just hide, playback continues; page changed: pause too
+                        if !drawn {
+                            let _ = inl.view.evaluate_script("window.lbCmd&&lbCmd('pauseVideo');var m=document.querySelector('video');if(m)m.pause();");
+                        }
                         let _ = inl.view.set_visible(false);
                         inl.visible = false;
+                    }
+                    if drawn {
+                        inl.last_seen = Instant::now();
                     }
                     if inl.last_seen.elapsed() > Duration::from_secs(4) {
                         *slot = None;
