@@ -3,7 +3,7 @@ use serde_json::Value;
 const API: &str = "https://api.modrinth.com/v2";
 const UA: &str = "kintil555/EmeraldLauncher/0.2";
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Hit {
     pub id: String,
     pub title: String,
@@ -14,14 +14,14 @@ pub struct Hit {
     pub icon: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Dep {
     pub project: Option<String>,
     pub version: Option<String>,
     pub required: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Version {
     pub id: String,
     pub project: String,
@@ -86,7 +86,7 @@ pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Resul
 }
 
 /// Full project details for the description page.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize)]
 pub struct Info {
     pub body: String,
     pub categories: Vec<String>,
@@ -108,7 +108,7 @@ pub struct Info {
     pub versions: Vec<VersionRow>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize)]
 pub struct GalleryImage {
     pub url: String,
     pub title: String,
@@ -116,7 +116,7 @@ pub struct GalleryImage {
 }
 
 /// One row of the project's version list (read-only overview).
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize)]
 pub struct VersionRow {
     pub name: String,
     pub number: String,

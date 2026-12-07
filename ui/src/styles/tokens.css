@@ -1,0 +1,29 @@
+/* Design tokens copied from src/theme.rs (egui). Keep both in sync until the egui app is removed.
+   Accent default = DEFAULT_ACCENT [27, 217, 106]; the user-chosen accent is set at runtime on :root (--accent). */
+@font-face { font-family: "Inter"; src: url("/fonts/Inter-Regular.ttf"); font-display: swap; }
+@font-face { font-family: "MinecraftFive"; src: url("/fonts/MinecraftFive.otf"); font-display: swap; }
+
+:root {
+  --accent: rgb(27 217 106);
+  --text: rgb(236 240 245);
+  --muted: rgb(150 162 176);
+  --danger: rgb(255 73 110);
+  --bg: rgb(22 24 28);        /* col_bg (solid theme) */
+  --panel: rgb(29 31 35);     /* col_panel */
+  --card: rgb(39 41 46);      /* col_card */
+  --card-hover: rgb(52 54 60);/* col_card_hover */
+  --radius: 12px;
+  --font: "Inter", system-ui, sans-serif;
+  --font-mc: "MinecraftFive", "Inter", sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--font); overflow: hidden; }
+a { color: var(--accent); }
+button { font: inherit; color: inherit; cursor: pointer; }
+
+.card { background: var(--card); border-radius: var(--radius); padding: 14px; }
+.btn { background: var(--card-hover); border: 0; border-radius: 10px; padding: 7px 14px; transition: transform .12s, box-shadow .12s; }
+.btn:hover { transform: scale(1.03); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); }
+.muted { color: var(--muted); }

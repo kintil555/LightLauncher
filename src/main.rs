@@ -1,25 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![allow(deprecated)]
 
+// UI-free modules now live in crates/core (re-exported so `crate::modrinth` etc. keep working)
+pub use lightlauncher_core::{files, jarmeta, modrinth, nbt, seedgen};
 mod appsettings;
 mod blocks;
 mod auth;
 mod config;
 mod content;
 mod curseforge;
-mod files;
 mod launch;
 mod hub;
 mod icons;
-mod jarmeta;
 mod loader;
 mod md;
-mod modrinth;
 mod player;
 mod modpack;
 mod mojang;
-mod nbt;
-mod seedgen;
 mod seedmap;
 mod runtime;
 mod skins;

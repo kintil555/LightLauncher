@@ -1,0 +1,25 @@
+name: migration
+on:
+  push:
+    branches: [migration]
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # the Tauri build script needs ui/dist to exist
+      - name: Build frontend
+        working-directory: ui
+        run: |
+          npm install
+          npm run build
+      - name: Check whole workspace (core + egui app + Tauri app)
+        run: cargo check --workspace
+      - name: Core tests
+        run: cargo test -p lightlauncher-core
