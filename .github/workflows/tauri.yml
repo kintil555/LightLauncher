@@ -16,10 +16,9 @@ jobs:
       - name: Install frontend deps
         working-directory: ui
         run: npm install
-      # beforeBuildCommand in tauri.conf.json builds ui/ (vue-tsc + vite); --no-bundle = plain exe, no installer yet
+      # `tauri build` runs `npm --prefix ../ui run build` (beforeBuildCommand) and embeds ui/dist in the exe
       - name: Build Tauri app
-        working-directory: src-tauri
-        run: npm --prefix ../ui exec -- tauri build --no-bundle
+        run: npx --prefix ui tauri build --no-bundle
       - uses: actions/upload-artifact@v4
         with:
           name: lightlauncher-tauri-windows
