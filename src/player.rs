@@ -213,6 +213,29 @@ mod win {
         let _ = stream.write_all(body.as_bytes());
     }
 
+    /// Hosts the embedded WebView may navigate to (same idea as the frame-src allow-list in Modrinth's CSP).
+    fn allowed(first: &str, to: &str) -> bool {
+        const HOSTS: [&str; 10] = [
+            "127.0.0.1",
+            "wkd.gg",
+            "www.youtube.com",
+            "youtube.com",
+            "www.youtube-nocookie.com",
+            "player.vimeo.com",
+            "vimeo.com",
+            "player.twitch.tv",
+            "www.twitch.tv",
+            "twitch.tv",
+        ];
+        if to == first || to.starts_with("about:") {
+            return true;
+        }
+        match url::Url::parse(to) {
+            Ok(u) => u.scheme() == "https" && u.host_str().map(|h| HOSTS.contains(&h)).unwrap_or(false) || u.scheme() == "http" && u.host_str() == Some("127.0.0.1"),
+            Err(_) => false,
+        }
+    }
+
     /// Drops WebView2's disk caches once per launcher run (before the first view exists) so they cannot pile up.
     fn clean_cache() {
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -264,7 +287,9 @@ mod win {
                 clean_cache();
                 let mut context = WebContext::new(Some(store::root().join("webview")));
                 let b = px(ctx, rect);
+                let first = url.clone();
                 let built = WebViewBuilder::new_with_web_context(&mut context)
+                    .with_navigation_handler(move |to| allowed(&first, &to))
                     .with_initialization_script(super::INIT_JS)
                     .with_url(url.clone())
                     .with_autoplay(true)
