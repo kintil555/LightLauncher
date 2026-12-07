@@ -39,7 +39,7 @@ struct World {
 enum Job {
     Tile { w: World, scale: i32, tx: i32, tz: i32 },
     Structs { w: World, sx: i32, sz: i32 },
-    Terrain { w: World, cx: i32, cz: i32 },
+    Terrain { w: World, cx: i32, cz: i32, ver: String },
     Spawn { w: World },
 }
 
@@ -164,9 +164,11 @@ fn worker(pool: Arc<Pool>) {
                 }
                 Some(Done::Structs { w, sx, sz, list })
             }
-            &Job::Terrain { w, cx, cz } => {
+            Job::Terrain { w, cx, cz, ver } => {
+                let (w, cx, cz) = (*w, *cx, *cz);
                 let ids = g.biomes(4, cx, cz, N3D, N3D).unwrap_or_else(|| vec![0; (N3D * N3D) as usize]);
-                let h = if w.dim == seedgen::NETHER { None } else { g.heights(cx, cz, N3D, N3D) };
+                let real = if w.dim == seedgen::OVERWORLD && seedgen::has_heights(w.mc) { real_heights(ver, w.seed, cx, cz) } else { None };
+                let h = real.or_else(|| if w.dim == seedgen::NETHER { None } else { g.heights(cx, cz, N3D, N3D) });
                 let mut known: HashMap<i32, blocks::Cell> = HashMap::new();
                 let cells = ids.iter().map(|&id| *known.entry(id).or_insert_with(|| blocks::classify(&seedgen::biome_name(w.mc, id), w.dim))).collect();
                 Some(Done::Terrain(Terrain { w, cx, cz, h, ids, cells }))
@@ -182,6 +184,34 @@ fn worker(pool: Arc<Pool>) {
             c.request_repaint();
         }
     }
+}
+
+// ---------- real world generation ----------
+
+/// Client jar of `version` ("" = newest release): the launcher's own copy, else downloaded once into `cache/`.
+fn jar_for(version: &str) -> Result<std::path::PathBuf, String> {
+    if version.is_empty() {
+        return blocks::latest_jar();
+    }
+    let own = store::jar_path(version);
+    if own.is_file() {
+        return Ok(own);
+    }
+    let dir = store::root().join("cache");
+    let jar = dir.join(format!("client-{version}.jar"));
+    if jar.is_file() {
+        return Ok(jar);
+    }
+    let entry = crate::mojang::fetch_manifest()?.into_iter().find(|e| e.id == version).ok_or("version not in manifest")?;
+    blocks::download_jar(&entry, &jar)?;
+    Ok(jar)
+}
+
+/// Surface heights from the version's own density functions; None when anything is missing (cubiomes is used).
+fn real_heights(version: &str, seed: i64, cx: i32, cz: i32) -> Option<Vec<f32>> {
+    let jar = jar_for(version).ok()?;
+    let wg = crate::worldgen::for_jar(&jar, seed).ok()?;
+    Some(wg.heights(cx, cz, N3D as usize, N3D as usize))
 }
 
 // ---------- helpers ----------
@@ -649,7 +679,7 @@ impl SeedMap {
             let ok = self.terrain.as_ref().map(|t| t.w == w && (t.cx - want.0).abs() < 12 && (t.cz - want.1).abs() < 12).unwrap_or(false);
             if !ok && tilt_target > 0.0 {
                 let snap = |v: i32| v.div_euclid(8) * 8;
-                jobs.push((-1.0, Job::Terrain { w, cx: snap(want.0), cz: snap(want.1) }));
+                jobs.push((-1.0, Job::Terrain { w, cx: snap(want.0), cz: snap(want.1), ver: self.version.clone() }));
             }
             if tilt > 0.01 {
                 if let Some(t) = self.terrain.as_ref().filter(|t| t.w == w) {

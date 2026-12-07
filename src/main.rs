@@ -20,6 +20,7 @@ mod modpack;
 mod mojang;
 mod nbt;
 mod seedgen;
+mod worldgen;
 mod seedmap;
 mod runtime;
 mod skins;

@@ -568,7 +568,7 @@ fn build(st: &Arc<Mutex<St>>) -> Result<ColorImage, String> {
         Some(j) => j,
         None => {
             say(st, "Downloading the newest Minecraft client for its block textures…");
-            download_latest()?
+            latest_jar()?
         }
     };
     build_image(&jar)
@@ -591,15 +591,19 @@ fn newest_installed() -> Option<PathBuf> {
     best.map(|b| b.1)
 }
 
-/// Downloads the client jar of the newest release into `<root>/cache/` (reused on later runs).
-fn download_latest() -> Result<PathBuf, String> {
+/// Client jar of the newest release, downloaded into `<root>/cache/` on first use.
+pub fn latest_jar() -> Result<PathBuf, String> {
     let entry = crate::mojang::fetch_manifest()?.into_iter().find(|e| e.kind == "release").ok_or("no release in manifest")?;
-    let dir = store::root().join("cache");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let jar = dir.join(format!("client-{}.jar", entry.id));
-    if jar.is_file() {
-        return Ok(jar);
+    let jar = store::root().join("cache").join(format!("client-{}.jar", entry.id));
+    if !jar.is_file() {
+        download_jar(&entry, &jar)?;
     }
+    Ok(jar)
+}
+
+/// Downloads the client jar of a manifest entry to `jar` (atomic rename).
+pub fn download_jar(entry: &crate::mojang::VersionEntry, jar: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(jar.parent().ok_or("bad path")?).map_err(|e| e.to_string())?;
     let text = ureq::get(&entry.url).call().map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
     let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     let url = v["downloads"]["client"]["url"].as_str().ok_or("no client jar url")?;
@@ -608,8 +612,7 @@ fn download_latest() -> Result<PathBuf, String> {
     let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
     std::io::copy(&mut resp.into_reader(), &mut file).map_err(|e| e.to_string())?;
     drop(file);
-    std::fs::rename(&tmp, &jar).map_err(|e| e.to_string())?;
-    Ok(jar)
+    std::fs::rename(&tmp, jar).map_err(|e| e.to_string())
 }
 
 /// Packs the first frame of every needed block texture into a `COLS`-wide grid.
