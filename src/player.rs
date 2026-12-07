@@ -309,7 +309,7 @@ mod win {
             // one WebView2 for everything: another card / the map reuses it instead of spawning a new process tree
             if inl.key != key {
                 let _ = inl.view.load_url(&url);
-                inl.key = key;
+                inl.key = key.clone();
                 inl.url = url.clone();
             } else if inl.url != url {
                 // same page, new seed / version (fragment only)

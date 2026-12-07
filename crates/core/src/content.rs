@@ -5,7 +5,7 @@ use crate::launch::{self, Logs};
 use crate::modrinth::{self, Version};
 use crate::mojang::{self, Downloads};
 use crate::store;
-use eframe::egui;
+use crate::notify::Notify;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -32,7 +32,7 @@ pub fn loaders_for(inst: &store::Instance, ptype: &str) -> Vec<&'static str> {
     }
 }
 
-pub fn install(inst: store::Instance, project: String, title: String, ptype: String, dls: Downloads, ctx: egui::Context, logs: Logs) {
+pub fn install(inst: store::Instance, project: String, title: String, ptype: String, dls: Downloads, ctx: Notify, logs: Logs) {
     let dl = mojang::begin(&dls, format!("{title} → {}", inst.name), true);
     ctx.request_repaint();
     std::thread::spawn(move || {
@@ -63,7 +63,7 @@ fn run(
     ptype: &str,
     dls: &Downloads,
     dl: u64,
-    ctx: &egui::Context,
+    ctx: &Notify,
     log: &dyn Fn(String),
 ) -> Result<(), String> {
     let loaders = loaders_for(inst, ptype);

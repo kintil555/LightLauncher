@@ -1,3 +1,7 @@
 /target
 *.part
 /emeraldlauncher.config.json
+
+/ui/node_modules
+/ui/dist
+/src-tauri/gen

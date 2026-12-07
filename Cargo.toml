@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2021"
 description = "Modern Minecraft Java launcher written in Rust"
 
+[workspace]
+members = ["crates/core", "src-tauri"]
+
 [dependencies]
+lightlauncher-core = { path = "crates/core" }
 eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wgpu", "wayland", "x11"] }
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 egui_glass = "0.2.0"
@@ -29,9 +33,6 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 [target.'cfg(windows)'.dependencies]
 # Inline video player (WebView2 child of the launcher window).
 wry = "0.58"
-
-[build-dependencies]
-cc = "1"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

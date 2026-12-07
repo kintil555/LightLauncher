@@ -2,7 +2,7 @@
 //! matching Temurin JRE (Adoptium) into `<data dir>/EmeraldLauncher/runtimes/java-<major>` on first use.
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::store;
-use eframe::egui;
+use crate::notify::Notify;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -74,7 +74,7 @@ fn extract(buf: &[u8], dest: &Path) -> Result<(), String> {
     }
 }
 
-fn download(major: u32, dls: &Downloads, ctx: &egui::Context, log: &dyn Fn(String)) -> Result<(), String> {
+fn download(major: u32, dls: &Downloads, ctx: &Notify, log: &dyn Fn(String)) -> Result<(), String> {
     let (os, arch) = platform()?;
     let url = format!("https://api.adoptium.net/v3/binary/latest/{major}/ga/{os}/{arch}/jre/hotspot/normal/eclipse");
     log(format!("Downloading Java {major} runtime…"));
@@ -130,11 +130,11 @@ pub fn major_for(entry: &VersionEntry) -> Result<u32, String> {
 
 /// Java executable to run with. `setting` is the instance's Java path: anything other than the
 /// default `java` is used as is; otherwise the managed runtime for `major` is installed on demand.
-pub fn ensure(setting: &str, major: u32, dls: &Downloads, ctx: &egui::Context, log: &dyn Fn(String)) -> Result<String, String> {
+pub fn ensure(setting: &str, major: u32, dls: &Downloads, ctx: &Notify, log: &dyn Fn(String)) -> Result<String, String> {
     if setting != "java" {
         return Ok(store::resolve_java(setting));
     }
-    if let Some(g) = crate::appsettings::global_java() {
+    if let Some(g) = crate::settings::global_java() {
         return Ok(g);
     }
     let want = lts(major);

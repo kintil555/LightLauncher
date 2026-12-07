@@ -1,9 +1,9 @@
 //! App-level settings page (Modrinth-style): default Java, app file locations, storage cleanup and
 //! moving the app data folder to another directory.
+use crate::settings::{load, save, Settings};
 use crate::skinview::mix;
 use crate::{runtime, store, theme, theme::*};
 use eframe::egui::{self, vec2, Align, Button, Frame, Layout, Margin, ProgressBar, RichText, CornerRadius, ScrollArea, Stroke, Ui};
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,61 +12,15 @@ const POINTER_NAME: &str = "location.json";
 
 // ---------- persisted settings ----------
 
-#[derive(Serialize, Deserialize, Default, Clone)]
-struct Settings {
-    /// Default Java executable. Empty = auto (managed runtime per Minecraft version).
-    #[serde(default)]
-    java_path: String,
-    /// Accent colour (RGB). `None` = default green.
-    #[serde(default)]
-    accent: Option<[u8; 3]>,
-    /// Frosted glass look instead of the default flat look.
-    #[serde(default)]
-    glass: bool,
-    /// Dock layout: 0 = default, 1 = variant 1 (capsule).
-    #[serde(default)]
-    dock: u8,
-}
-
-impl Settings {
-    fn push_to_theme(&self) {
-        theme::set_accent(self.accent.unwrap_or(theme::DEFAULT_ACCENT));
-        theme::set_glass(self.glass);
-        theme::set_dock_variant(self.dock);
-    }
+fn push_to_theme(s: &Settings) {
+    theme::set_accent(s.accent.unwrap_or(theme::DEFAULT_ACCENT));
+    theme::set_glass(s.glass);
+    theme::set_dock_variant(s.dock);
 }
 
 /// Load saved look (accent, glass, dock) into the global theme. Call before `theme::apply`.
 pub fn load_prefs() {
-    load().push_to_theme();
-}
-
-fn settings_file() -> PathBuf {
-    store::root().join("settings.json")
-}
-
-fn load() -> Settings {
-    std::fs::read_to_string(settings_file())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-fn save(s: &Settings) {
-    let _ = std::fs::create_dir_all(store::root());
-    if let Ok(j) = serde_json::to_string_pretty(s) {
-        let _ = std::fs::write(settings_file(), j);
-    }
-}
-
-/// Global default Java, used by instances whose Java path is `java`. `None` = auto.
-pub fn global_java() -> Option<String> {
-    let p = load().java_path.trim().to_string();
-    if !p.is_empty() && Path::new(&p).is_file() {
-        Some(p)
-    } else {
-        None
-    }
+    push_to_theme(&load());
 }
 
 // ---------- fs helpers ----------
@@ -594,7 +548,7 @@ impl SettingsUi {
     fn poll(&mut self, ctx: &egui::Context, instances: &[store::Instance]) {
         if self.loaded_root != store::root() {
             self.settings = load();
-            self.settings.push_to_theme();
+            push_to_theme(&self.settings);
             theme::restyle(ctx);
             self.loaded_root = store::root();
             self.want_scan = true;
@@ -807,7 +761,7 @@ impl SettingsUi {
 
     /// Apply the current preferences to the live theme, and persist them (deferred while dragging).
     fn commit_prefs(&mut self, ctx: &egui::Context) {
-        self.settings.push_to_theme();
+        push_to_theme(&self.settings);
         theme::restyle(ctx);
         if ctx.input(|i| i.pointer.any_down()) {
             self.prefs_dirty = true;
@@ -1155,11 +1109,11 @@ mod tests {
         assert_eq!((old.accent, old.glass, old.dock), (None, false, 0));
         let s = Settings { glass: true, dock: 1, accent: Some([1, 2, 3]), ..Default::default() };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        back.push_to_theme();
+        push_to_theme(&back);
         assert!(theme::glass());
         assert_eq!(theme::dock_variant(), 1);
         assert_eq!(theme::accent_rgb(), [1, 2, 3]);
-        Settings::default().push_to_theme();
+        push_to_theme(&Settings::default());
         assert_eq!(theme::accent_rgb(), theme::DEFAULT_ACCENT);
     }
 

@@ -2,7 +2,7 @@
 use crate::launch::{self, fetch};
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::store;
-use eframe::egui;
+use crate::notify::Notify;
 use serde_json::Value;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -187,7 +187,7 @@ pub fn merge(parent: &Value, child: &Value) -> Value {
 }
 
 /// Fabric / Quilt: store the profile json and download its libraries.
-fn install_meta(base: &str, mc: &str, lv: &str, dls: &Downloads, ctx: &egui::Context) -> Result<String, String> {
+fn install_meta(base: &str, mc: &str, lv: &str, dls: &Downloads, ctx: &Notify) -> Result<String, String> {
     let profile = get_json(&format!("{base}/{}/{}/profile/json", enc(mc), enc(lv)))?;
     let id = profile["id"].as_str().ok_or("profile without id")?.to_string();
     safe_id(&id)?;
@@ -270,7 +270,7 @@ pub fn ensure(
     lv: &str,
     java: &str,
     dls: &Downloads,
-    ctx: &egui::Context,
+    ctx: &Notify,
     log: &dyn Fn(String),
 ) -> Result<String, String> {
     let mc = entry.id.as_str();

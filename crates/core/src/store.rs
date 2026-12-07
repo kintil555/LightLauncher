@@ -238,7 +238,7 @@ pub fn resolve_java(java: &str) -> String {
     if java != "java" {
         return java.to_string();
     }
-    if let Some(g) = crate::appsettings::global_java() {
+    if let Some(g) = crate::settings::global_java() {
         return g;
     }
     std::env::var("JAVA_HOME")
@@ -248,7 +248,8 @@ pub fn resolve_java(java: &str) -> String {
 
 pub fn open_url(url: &str) {
     let _ = if cfg!(target_os = "windows") {
-        std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
+        // no cmd.exe: `&` in a URL would be parsed as a command separator
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn()
     } else if cfg!(target_os = "macos") {
         std::process::Command::new("open").arg(url).spawn()
     } else {

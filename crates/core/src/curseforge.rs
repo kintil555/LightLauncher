@@ -196,7 +196,7 @@ pub fn info(id: &str) -> Result<crate::modrinth::Info, String> {
     let m = get(&format!("/mods/{n}"), &[])?["data"].clone();
     let body = get(&format!("/mods/{n}/description"), &[])
         .ok()
-        .and_then(|v| v["data"].as_str().map(crate::md::html_to_md))
+        .and_then(|v| v["data"].as_str().map(crate::html::html_to_md))
         .unwrap_or_default();
     let mut versions: Vec<String> = Vec::new();
     let mut loaders: Vec<String> = Vec::new();
