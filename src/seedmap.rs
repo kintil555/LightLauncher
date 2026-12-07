@@ -1,7 +1,7 @@
 //! Seed map: a Chunkbase-style biome map of any seed for the matching Minecraft version (cubiomes),
 //! with structures, spawn and the player's last position. Zooming in far tilts the camera into a 3D
 //! view of the terrain around the centre. Also renders the "last location" thumbnails on instance cards.
-use crate::blocks::{self, Surf, T};
+use crate::blocks::{self, Surf, Tree, T};
 use crate::nbt::{self, WorldInfo};
 use crate::seedgen::{self, Gen, Structure};
 use crate::store;
@@ -151,7 +151,8 @@ fn worker(pool: Arc<Pool>) {
             }
         }
         let g = &gens[&w];
-        let out = match &job {
+        // a panic inside the generator must not kill the worker or leave the job marked busy forever
+        let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &job {
             &Job::Tile { w, scale, tx, tz } => g.biomes(scale, tx * TILE, tz * TILE, TILE, TILE).map(|ids| Done::Tile { w, scale, tx, tz, ids }),
             &Job::Structs { w, sx, sz } => {
                 let (x0, z0) = (sx * STILE, sz * STILE);
@@ -171,7 +172,8 @@ fn worker(pool: Arc<Pool>) {
                 Some(Done::Terrain(Terrain { w, cx, cz, h, ids, cells }))
             }
             &Job::Spawn { w } => Some(Done::Spawn { w, pos: if w.dim == seedgen::OVERWORLD { g.spawn() } else { (0, 0) } }),
-        };
+        }))
+        .unwrap_or(None);
         if let Some(o) = out {
             pool.done.lock().unwrap().push(o);
         }
@@ -652,9 +654,15 @@ impl SeedMap {
             if tilt > 0.01 {
                 if let Some(t) = self.terrain.as_ref().filter(|t| t.w == w) {
                     match self.atlas.tex(ctx) {
-                        Some(tex) => p.add(Shape::mesh(block_mesh(t, &cam, tilt, tex, rect))),
-                        None => p.add(Shape::mesh(terrain_mesh(t, &cam, tilt))),
-                    };
+                        Some(tex) => {
+                            for m in block_mesh(t, &cam, tilt, tex, rect) {
+                                p.add(Shape::mesh(m));
+                            }
+                        }
+                        None => {
+                            p.add(Shape::mesh(terrain_mesh(t, &cam, tilt)));
+                        }
+                    }
                 }
             }
         }
@@ -852,6 +860,8 @@ struct Col {
     raw: f32,
     surf: Surf,
     rgb: [u8; 3],
+    tree: Tree,
+    dens: f32,
 }
 
 impl Terrain {
@@ -906,7 +916,7 @@ impl Terrain {
                 s => s,
             };
         }
-        Some(Col { top, water, raw, surf, rgb })
+        Some(Col { top, water, raw, surf, rgb, tree: cell.tree, dens: cell.dens })
     }
 }
 
@@ -929,9 +939,10 @@ fn hash2(x: i32, z: i32) -> f32 {
 /// faces, textured from the block atlas) in three levels of detail around the view centre: single blocks nearby,
 /// 4×4-block columns (tile repeated 2×2) further out and 8×8 columns at the rim. Painter's algorithm by ground
 /// distance, faded out at the edge of the patch so it blends into the flat map.
-fn block_mesh(t: &Terrain, cam: &Cam, tilt: f32, tex: TextureId, clip: Rect) -> Mesh {
+fn block_mesh(t: &Terrain, cam: &Cam, tilt: f32, tex: TextureId, clip: Rect) -> Vec<Mesh> {
     // (column size in blocks, top tiles per side, half size of the square in blocks, grid alignment)
-    const LODS: [(i32, i32, i32, i32); 3] = [(1, 1, 32, 4), (4, 2, 128, 8), (8, 1, 224, 8)];
+    // The nearest level also grows real block trees, the second one a leaf blob per tree.
+    const LODS: [(i32, i32, i32, i32); 3] = [(1, 1, 48, 4), (4, 2, 128, 8), (8, 1, 224, 8)];
     let ht = |y: f32| cam.h0 + (y - cam.h0) * tilt;
     let (pcx, pcz) = ((t.cx * 4 + N3D * 2) as f64, (t.cz * 4 + N3D * 2) as f64);
     let half = (N3D * 2) as f32;
@@ -940,7 +951,8 @@ fn block_mesh(t: &Terrain, cam: &Cam, tilt: f32, tex: TextureId, clip: Rect) -> 
         (1.0 - ((e - 0.72) / 0.28).clamp(0.0, 1.0)) * tilt.min(1.0)
     };
     let view = (cam.sy, cam.cy);
-    let clip = clip.expand(60.0);
+    // trees stand well above their ground column, so keep columns whose trunk top may still be on screen
+    let clip = clip.expand(150.0);
     let mut quads: Vec<Quad> = Vec::with_capacity(40_000);
 
     let mut inner: Option<(i32, i32, i32)> = None;
@@ -963,18 +975,149 @@ fn block_mesh(t: &Terrain, cam: &Cam, tilt: f32, tex: TextureId, clip: Rect) -> 
     }
 
     quads.sort_by(|a, b| a.key.total_cmp(&b.key));
-    let mut m = Mesh::with_texture(tex);
-    m.vertices.reserve(quads.len() * 4);
-    m.indices.reserve(quads.len() * 6);
-    for q in quads {
-        let i = m.vertices.len() as u32;
-        for k in 0..4 {
-            m.vertices.push(egui::epaint::Vertex { pos: q.p[k], uv: q.uv[k], color: q.c });
+    // split into meshes below the 16-bit index limit (painter's order is kept across the chunks)
+    let mut out: Vec<Mesh> = Vec::with_capacity(quads.len() / 12_000 + 1);
+    for chunk in quads.chunks(12_000) {
+        let mut m = Mesh::with_texture(tex);
+        m.vertices.reserve(chunk.len() * 4);
+        m.indices.reserve(chunk.len() * 6);
+        for q in chunk {
+            let i = m.vertices.len() as u32;
+            for k in 0..4 {
+                m.vertices.push(egui::epaint::Vertex { pos: q.p[k], uv: q.uv[k], color: q.c });
+            }
+            m.add_triangle(i, i + 1, i + 2);
+            m.add_triangle(i, i + 2, i + 3);
         }
-        m.add_triangle(i, i + 1, i + 2);
-        m.add_triangle(i, i + 2, i + 3);
+        out.push(m);
     }
-    m
+    out
+}
+
+/// One textured face from four world-space corners (x, y, z), shaded by `shade`.
+#[allow(clippy::too_many_arguments)]
+fn push_face(quads: &mut Vec<Quad>, cam: &Cam, ht: &dyn Fn(f32) -> f32, key: f32, alpha: u8, tile: T, tint: [u8; 3], shade: f32, pts: [(f64, f32, f64); 4]) {
+    let f = |v: u8| (v as f32 * shade).clamp(0.0, 255.0) as u8;
+    let c = Color32::from_rgba_unmultiplied(f(tint[0]), f(tint[1]), f(tint[2]), alpha);
+    let uv = blocks::uv(tile);
+    let p = [0usize, 1, 2, 3].map(|i| cam.proj(pts[i].0, ht(pts[i].1), pts[i].2).0);
+    quads.push(Quad { key, p, uv: [uv.min, pos2(uv.max.x, uv.min.y), uv.max, pos2(uv.min.x, uv.max.y)], c });
+}
+
+/// Axis-aligned box `b = [x0, z0, x1, z1]` from `y0` to `y1`: the top face and the sides turned towards the camera.
+/// `open` = which faces exist: top, +x, -x, +z, -z.
+#[allow(clippy::too_many_arguments)]
+fn cuboid(
+    quads: &mut Vec<Quad>,
+    cam: &Cam,
+    ht: &dyn Fn(f32) -> f32,
+    view: (f32, f32),
+    key: f32,
+    alpha: u8,
+    b: [f64; 4],
+    y0: f32,
+    y1: f32,
+    top: (T, [u8; 3]),
+    side: (T, [u8; 3]),
+    open: [bool; 5],
+) {
+    let [x0, z0, x1, z1] = b;
+    if open[0] {
+        push_face(quads, cam, ht, key, alpha, top.0, top.1, 1.0, [(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)]);
+    }
+    let dirs = [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
+    for (i, (nx, nz)) in dirs.into_iter().enumerate() {
+        if !open[i + 1] || nx * view.0 + nz * view.1 <= 0.0 {
+            continue;
+        }
+        let shade = if nx != 0.0 { 0.62 } else { 0.8 };
+        let pts = if nx > 0.0 {
+            [(x1, y1, z0), (x1, y1, z1), (x1, y0, z1), (x1, y0, z0)]
+        } else if nx < 0.0 {
+            [(x0, y1, z1), (x0, y1, z0), (x0, y0, z0), (x0, y0, z1)]
+        } else if nz > 0.0 {
+            [(x1, y1, z1), (x0, y1, z1), (x0, y0, z1), (x1, y0, z1)]
+        } else {
+            [(x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (x0, y0, z0)]
+        };
+        push_face(quads, cam, ht, key, alpha, side.0, side.1, shade, pts);
+    }
+}
+
+/// Surface column that may carry a tree: land, a tree biome, below the tree line.
+fn treeable(col: &Col) -> bool {
+    !col.water && col.tree != Tree::None && col.top <= 150 && matches!(col.surf, Surf::Grass | Surf::Podzol | Surf::Snow | Surf::Mud | Surf::PaleMoss)
+}
+
+/// A tree of real blocks (log column + leaf layers, snow on exposed leaf tops in snowy biomes) standing on the
+/// column at (gx, gz). Only faces not hidden by a neighbouring tree block are emitted.
+#[allow(clippy::too_many_arguments)]
+fn emit_tree(quads: &mut Vec<Quad>, cam: &Cam, ht: &dyn Fn(f32) -> f32, view: (f32, f32), alpha: u8, col: &Col, gx: i32, gz: i32) {
+    let tree = col.tree;
+    let h = tree.trunk(hash2(gz.wrapping_sub(31), gx.wrapping_add(57)));
+    let mut blocks_list: Vec<(i32, i32, i32, bool)> = Vec::with_capacity(96);
+    let mut set: HashSet<(i32, i32, i32)> = HashSet::with_capacity(128);
+    for dy in 1..=h {
+        blocks_list.push((0, dy, 0, true));
+        set.insert((0, dy, 0));
+    }
+    for (dy, rad, cut) in tree.canopy(h) {
+        for dx in -rad..=rad {
+            for dz in -rad..=rad {
+                if cut && dx.abs() == rad && dz.abs() == rad {
+                    continue;
+                }
+                if dx == 0 && dz == 0 && dy <= h {
+                    continue;
+                }
+                if set.insert((dx, dy, dz)) {
+                    blocks_list.push((dx, dy, dz, false));
+                }
+            }
+        }
+    }
+    let snowy = col.surf == Surf::Snow;
+    let (log_side, log_top) = tree.log();
+    let leaves = tree.leaves();
+    let ltint = tree.leaf_tint(col.rgb);
+    let white = [255u8, 255, 255];
+    let base = col.top as f32;
+    for &(dx, dy, dz, is_log) in &blocks_list {
+        let (x, z) = ((gx + dx) as f64, (gz + dz) as f64);
+        let y0 = base + (dy - 1) as f32;
+        let key = cam.proj(x + 0.5, cam.h0, z + 0.5).1 + 0.3 + dy as f32 * 0.02;
+        let open = [
+            !set.contains(&(dx, dy + 1, dz)),
+            !set.contains(&(dx + 1, dy, dz)),
+            !set.contains(&(dx - 1, dy, dz)),
+            !set.contains(&(dx, dy, dz + 1)),
+            !set.contains(&(dx, dy, dz - 1)),
+        ];
+        let (top, side) = if is_log {
+            ((log_top, white), (log_side, white))
+        } else if snowy {
+            ((T::Snow, white), (leaves, ltint))
+        } else {
+            ((leaves, ltint), (leaves, ltint))
+        };
+        cuboid(quads, cam, ht, view, key, alpha, [x, z, x + 1.0, z + 1.0], y0, y0 + 1.0, top, side, open);
+    }
+}
+
+/// Distant tree: a short trunk under a 3×3 leaf blob (snow-capped in snowy biomes) on a 4×4 column.
+#[allow(clippy::too_many_arguments)]
+fn emit_blob(quads: &mut Vec<Quad>, cam: &Cam, ht: &dyn Fn(f32) -> f32, view: (f32, f32), alpha: u8, key: f32, col: &Col, gx: i32, gz: i32) {
+    let tree = col.tree;
+    let h = tree.trunk(hash2(gz.wrapping_sub(31), gx.wrapping_add(57)));
+    let (log_side, log_top) = tree.log();
+    let white = [255u8, 255, 255];
+    let ltint = tree.leaf_tint(col.rgb);
+    let base = col.top as f32;
+    let (x, z) = (gx as f64, gz as f64);
+    let all = [true; 5];
+    cuboid(quads, cam, ht, view, key + 0.2, alpha, [x + 1.5, z + 1.5, x + 2.5, z + 2.5], base, base + (h - 2).max(1) as f32, (log_top, white), (log_side, white), all);
+    let top = if col.surf == Surf::Snow { (T::Snow, white) } else { (tree.leaves(), ltint) };
+    cuboid(quads, cam, ht, view, key + 0.3, alpha, [x + 0.5, z + 0.5, x + 3.5, z + 3.5], base + (h - 2).max(1) as f32, base + (h + 1) as f32, top, (tree.leaves(), ltint), all);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1039,6 +1182,15 @@ fn emit_column(
                 let u = [uv.min, pos2(uv.max.x, uv.min.y), uv.max, pos2(uv.min.x, uv.max.y)];
                 quads.push(Quad { key, p, uv: u, c });
             }
+        }
+    }
+
+    // trees: real blocks on single-block columns, a leaf blob per 4×4 column further out
+    if treeable(&col) {
+        if size == 1 && hash2(gx ^ 0x5bd1, gz.wrapping_add(0x2f)) < col.dens {
+            emit_tree(quads, cam, ht, view, alpha, &col, gx, gz);
+        } else if size == 4 && lod == 1 && hash2(gx ^ 0x3a7, gz.wrapping_add(0x1d)) < (col.dens * 6.0).min(0.85) {
+            emit_blob(quads, cam, ht, view, alpha, key, &col, gx, gz);
         }
     }
 

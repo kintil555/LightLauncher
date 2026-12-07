@@ -60,6 +60,30 @@ tiles! {
     Ice = "ice",
     Mud = "mud",
     PaleMoss = "pale_moss_block",
+    OakLog = "oak_log",
+    OakLogTop = "oak_log_top",
+    OakLeaves = "oak_leaves",
+    BirchLog = "birch_log",
+    BirchLogTop = "birch_log_top",
+    BirchLeaves = "birch_leaves",
+    SpruceLog = "spruce_log",
+    SpruceLogTop = "spruce_log_top",
+    SpruceLeaves = "spruce_leaves",
+    JungleLog = "jungle_log",
+    JungleLogTop = "jungle_log_top",
+    JungleLeaves = "jungle_leaves",
+    AcaciaLog = "acacia_log",
+    AcaciaLogTop = "acacia_log_top",
+    AcaciaLeaves = "acacia_leaves",
+    DarkOakLog = "dark_oak_log",
+    DarkOakLogTop = "dark_oak_log_top",
+    DarkOakLeaves = "dark_oak_leaves",
+    CherryLog = "cherry_log",
+    CherryLogTop = "cherry_log_top",
+    CherryLeaves = "cherry_leaves",
+    MangroveLog = "mangrove_log",
+    MangroveLogTop = "mangrove_log_top",
+    MangroveLeaves = "mangrove_leaves",
 }
 
 const ROWS: usize = (NAMES.len() + COLS - 1) / COLS;
@@ -117,6 +141,125 @@ pub enum Surf {
 pub struct Cell {
     pub s: Surf,
     pub rgb: [u8; 3],
+    /// Tree species of the biome and how likely a surface block carries a tree (0 = none).
+    pub tree: Tree,
+    pub dens: f32,
+}
+
+/// Tree species drawn in the 3D view (blocks of the vanilla log and leaves textures).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tree {
+    None,
+    Oak,
+    Birch,
+    Spruce,
+    Jungle,
+    Acacia,
+    DarkOak,
+    Cherry,
+    Mangrove,
+}
+
+impl Tree {
+    /// (side, top) textures of the log.
+    pub fn log(self) -> (T, T) {
+        match self {
+            Tree::Birch => (T::BirchLog, T::BirchLogTop),
+            Tree::Spruce => (T::SpruceLog, T::SpruceLogTop),
+            Tree::Jungle => (T::JungleLog, T::JungleLogTop),
+            Tree::Acacia => (T::AcaciaLog, T::AcaciaLogTop),
+            Tree::DarkOak => (T::DarkOakLog, T::DarkOakLogTop),
+            Tree::Cherry => (T::CherryLog, T::CherryLogTop),
+            Tree::Mangrove => (T::MangroveLog, T::MangroveLogTop),
+            Tree::Oak | Tree::None => (T::OakLog, T::OakLogTop),
+        }
+    }
+
+    pub fn leaves(self) -> T {
+        match self {
+            Tree::Birch => T::BirchLeaves,
+            Tree::Spruce => T::SpruceLeaves,
+            Tree::Jungle => T::JungleLeaves,
+            Tree::Acacia => T::AcaciaLeaves,
+            Tree::DarkOak => T::DarkOakLeaves,
+            Tree::Cherry => T::CherryLeaves,
+            Tree::Mangrove => T::MangroveLeaves,
+            Tree::Oak | Tree::None => T::OakLeaves,
+        }
+    }
+
+    /// Leaf tint: birch and spruce have fixed colours, cherry is untinted, the rest follow the biome foliage.
+    pub fn leaf_tint(self, ground: [u8; 3]) -> [u8; 3] {
+        match self {
+            Tree::Birch => [0x80, 0xA7, 0x55],
+            Tree::Spruce => [0x61, 0x99, 0x61],
+            Tree::Cherry => WHITE,
+            _ if ground == WHITE => [0x77, 0xAB, 0x2F],
+            _ => [(ground[0] as f32 * 0.9) as u8, (ground[1] as f32 * 0.9) as u8, (ground[2] as f32 * 0.9) as u8],
+        }
+    }
+
+    /// Trunk height in blocks from a random value in 0..=1.
+    pub fn trunk(self, r: f32) -> i32 {
+        let k = (r.clamp(0.0, 1.0) * 0.99) as f32;
+        match self {
+            Tree::Oak | Tree::None => 4 + (k * 3.0) as i32,
+            Tree::Birch => 5 + (k * 3.0) as i32,
+            Tree::Spruce => 6 + (k * 4.0) as i32,
+            Tree::Jungle => 8 + (k * 5.0) as i32,
+            Tree::Acacia | Tree::DarkOak | Tree::Cherry => 5 + (k * 3.0) as i32,
+            Tree::Mangrove => 4 + (k * 3.0) as i32,
+        }
+    }
+
+    /// Leaf layers as (height above the surface block, radius, cut the corners) for a trunk of `h` blocks.
+    pub fn canopy(self, h: i32) -> Vec<(i32, i32, bool)> {
+        match self {
+            Tree::Oak | Tree::Birch | Tree::Mangrove | Tree::None => vec![(h - 2, 2, true), (h - 1, 2, true), (h, 1, false), (h + 1, 1, true)],
+            Tree::Spruce => (2..=h + 1)
+                .map(|dy| {
+                    let r = ((h + 1 - dy + 1) / 2).min(2);
+                    (dy, r, r >= 2)
+                })
+                .collect(),
+            Tree::Jungle => vec![(h - 3, 3, true), (h - 2, 3, true), (h - 1, 2, false), (h, 2, true), (h + 1, 1, true)],
+            Tree::Acacia => vec![(h, 3, true), (h + 1, 1, false)],
+            Tree::DarkOak | Tree::Cherry => vec![(h - 2, 3, true), (h - 1, 3, true), (h, 2, false), (h + 1, 1, true)],
+        }
+    }
+}
+
+/// Tree species and density of a biome, from its resource name.
+fn tree_for(name: &str, dim: i32) -> (Tree, f32) {
+    if dim != crate::seedgen::OVERWORLD {
+        return (Tree::None, 0.0);
+    }
+    let n = name.to_ascii_lowercase();
+    let has = |s: &str| n.contains(s);
+    if ["ocean", "river", "beach", "desert", "badlands", "mesa", "mushroom", "peaks", "jagged", "ice spikes", "stony shore", "void"].iter().any(|s| has(s)) {
+        return (Tree::None, 0.0);
+    }
+    if has("dark forest") {
+        (Tree::DarkOak, 0.10)
+    } else if has("cherry") {
+        (Tree::Cherry, 0.04)
+    } else if has("birch") {
+        (Tree::Birch, 0.07)
+    } else if has("jungle") {
+        (Tree::Jungle, 0.09)
+    } else if has("mangrove") {
+        (Tree::Mangrove, 0.05)
+    } else if has("savanna") {
+        (Tree::Acacia, 0.015)
+    } else if has("taiga") || has("grove") || has("old growth") {
+        (Tree::Spruce, 0.07)
+    } else if has("swamp") {
+        (Tree::Oak, 0.03)
+    } else if has("forest") {
+        (Tree::Oak, 0.07)
+    } else {
+        (Tree::None, 0.0)
+    }
 }
 
 const WHITE: [u8; 3] = [255, 255, 255];
@@ -127,10 +270,18 @@ fn hex(c: u32) -> [u8; 3] {
 
 /// Surface block of a biome, from its resource name (spaces instead of underscores, see `seedgen::biome_name`).
 pub fn classify(name: &str, dim: i32) -> Cell {
+    let mut cell = classify_surface(name, dim);
+    let (tree, dens) = tree_for(name, dim);
+    cell.tree = tree;
+    cell.dens = dens;
+    cell
+}
+
+fn classify_surface(name: &str, dim: i32) -> Cell {
     use crate::seedgen::{END, NETHER};
     let n = name.to_ascii_lowercase();
     let has = |s: &str| n.contains(s);
-    let c = |s: Surf, rgb: [u8; 3]| Cell { s, rgb };
+    let c = |s: Surf, rgb: [u8; 3]| Cell { s, rgb, tree: Tree::None, dens: 0.0 };
     if has("void") {
         return c(Surf::Void, WHITE);
     }
