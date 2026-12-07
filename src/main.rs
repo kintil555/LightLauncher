@@ -2,6 +2,7 @@
 #![allow(deprecated)]
 
 mod appsettings;
+mod blocks;
 mod auth;
 mod config;
 mod content;

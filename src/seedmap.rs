@@ -1,6 +1,7 @@
 //! Seed map: a Chunkbase-style biome map of any seed for the matching Minecraft version (cubiomes),
 //! with structures, spawn and the player's last position. Zooming in far tilts the camera into a 3D
 //! view of the terrain around the centre. Also renders the "last location" thumbnails on instance cards.
+use crate::blocks::{self, Surf, T};
 use crate::nbt::{self, WorldInfo};
 use crate::seedgen::{self, Gen, Structure};
 use crate::store;
@@ -57,6 +58,8 @@ struct Terrain {
     /// Heights in blocks; None when the dimension/version has no height model (flat patch).
     h: Option<Vec<f32>>,
     ids: Vec<i32>,
+    /// Surface block kind and tint of every cell, for the textured 3D view.
+    cells: Vec<blocks::Cell>,
 }
 
 impl Terrain {
@@ -163,7 +166,9 @@ fn worker(pool: Arc<Pool>) {
             &Job::Terrain { w, cx, cz } => {
                 let ids = g.biomes(4, cx, cz, N3D, N3D).unwrap_or_else(|| vec![0; (N3D * N3D) as usize]);
                 let h = if w.dim == seedgen::NETHER { None } else { g.heights(cx, cz, N3D, N3D) };
-                Some(Done::Terrain(Terrain { w, cx, cz, h, ids }))
+                let mut known: HashMap<i32, blocks::Cell> = HashMap::new();
+                let cells = ids.iter().map(|&id| *known.entry(id).or_insert_with(|| blocks::classify(&seedgen::biome_name(w.mc, id), w.dim))).collect();
+                Some(Done::Terrain(Terrain { w, cx, cz, h, ids, cells }))
             }
             &Job::Spawn { w } => Some(Done::Spawn { w, pos: if w.dim == seedgen::OVERWORLD { g.spawn() } else { (0, 0) } }),
         };
@@ -317,6 +322,7 @@ pub struct SeedMap {
     tiles: HashMap<TileKey, Tile>,
     structs: HashMap<(World, i32, i32), Vec<(Structure, i32, i32)>>,
     terrain: Option<Terrain>,
+    atlas: blocks::Atlas,
     spawn: HashMap<World, (i32, i32)>,
     frame: u64,
     goto_x: String,
@@ -342,6 +348,7 @@ impl Default for SeedMap {
             tiles: HashMap::new(),
             structs: HashMap::new(),
             terrain: None,
+            atlas: Default::default(),
             spawn: HashMap::new(),
             frame: 0,
             goto_x: String::new(),
@@ -644,7 +651,10 @@ impl SeedMap {
             }
             if tilt > 0.01 {
                 if let Some(t) = self.terrain.as_ref().filter(|t| t.w == w) {
-                    p.add(Shape::mesh(terrain_mesh(t, &cam, tilt)));
+                    match self.atlas.tex(ctx) {
+                        Some(tex) => p.add(Shape::mesh(block_mesh(t, &cam, tilt, tex, rect))),
+                        None => p.add(Shape::mesh(terrain_mesh(t, &cam, tilt))),
+                    };
                 }
             }
         }
@@ -737,6 +747,10 @@ impl SeedMap {
             let r = Rect::from_min_size(rect.right_top() + vec2(-12.0 - t.size().x - 16.0, 12.0), t.size() + vec2(16.0, 8.0));
             p.rect_filled(r, CornerRadius::same(6), col_accent().gamma_multiply(0.85 * tilt));
             p.galley(r.min + vec2(8.0, 4.0), t, Color32::WHITE);
+            if let Some(msg) = self.atlas.status() {
+                let g = p.layout_no_wrap(msg, FontId::proportional(11.5), MUTED);
+                p.galley(pos2(rect.right() - 12.0 - g.size().x, r.max.y + 6.0), g, MUTED);
+            }
         }
         if let Some((at, text)) = tip {
             let g = p.layout_no_wrap(text, FontId::proportional(12.5), TEXT);
@@ -828,6 +842,247 @@ fn terrain_mesh(t: &Terrain, cam: &Cam, tilt: f32) -> Mesh {
         m.add_triangle(i, i + 2, i + 3);
     }
     m
+}
+
+// ---------- textured block terrain (3D view) ----------
+
+struct Col {
+    top: i32,
+    water: bool,
+    raw: f32,
+    surf: Surf,
+    rgb: [u8; 3],
+}
+
+impl Terrain {
+    /// Surface column at block (bx, bz): terrain height (bilinear, whole blocks), surface kind and tint.
+    /// None outside the patch or over the void.
+    fn column(&self, bx: f64, bz: f64) -> Option<Col> {
+        let n = N3D as usize;
+        let (ix, iz) = ((bx / 4.0).floor() as i32 - self.cx, (bz / 4.0).floor() as i32 - self.cz);
+        if ix < 0 || iz < 0 || ix >= N3D || iz >= N3D {
+            return None;
+        }
+        let cell = *self.cells.get(iz as usize * n + ix as usize)?;
+        if cell.s == Surf::Void {
+            return None;
+        }
+        let dim = self.w.dim;
+        let raw = match &self.h {
+            Some(h) => {
+                let fx = (bx / 4.0 - self.cx as f64 - 0.5).clamp(0.0, (N3D - 2) as f64);
+                let fz = (bz / 4.0 - self.cz as f64 - 0.5).clamp(0.0, (N3D - 2) as f64);
+                let (x0, z0) = (fx as usize, fz as usize);
+                let (tx, tz) = ((fx - x0 as f64) as f32, (fz - z0 as f64) as f32);
+                let at = |x: usize, z: usize| h[z * n + x];
+                let a = at(x0, z0) * (1.0 - tx) + at(x0 + 1, z0) * tx;
+                let b = at(x0, z0 + 1) * (1.0 - tx) + at(x0 + 1, z0 + 1) * tx;
+                let v = a * (1.0 - tz) + b * tz;
+                if dim == seedgen::END { v.max(1.0) } else { v }
+            }
+            None => SEA + 1.0,
+        };
+        let overworld = dim == seedgen::OVERWORLD;
+        let water = overworld && (raw < SEA || (self.h.is_none() && matches!(cell.s, Surf::Water | Surf::Ice)));
+        let mut surf = cell.s;
+        let mut rgb = cell.rgb;
+        if water {
+            if !matches!(surf, Surf::Water | Surf::Ice) {
+                surf = Surf::Water;
+                rgb = [0x3F, 0x76, 0xE4];
+            }
+        } else if surf == Surf::Water {
+            surf = Surf::Sand;
+        } else if surf == Surf::Ice {
+            surf = Surf::Snow;
+        }
+        let top = if water { SEA as i32 } else { raw.floor() as i32 };
+        if !water {
+            // altitude: bare rock and snow caps above the tree line
+            surf = match surf {
+                Surf::Grass if top > 165 => Surf::Snow,
+                Surf::Grass if top > 135 => Surf::Stone,
+                Surf::Stone if top > 155 => Surf::Snow,
+                s => s,
+            };
+        }
+        Some(Col { top, water, raw, surf, rgb })
+    }
+}
+
+struct Quad {
+    key: f32,
+    p: [Pos2; 4],
+    uv: [Pos2; 4],
+    c: Color32,
+}
+
+fn hash2(x: i32, z: i32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (z as u32).wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h & 0xFFFF) as f32 / 65535.0
+}
+
+/// Real block terrain with the vanilla block textures: columns of whole blocks (top face plus the visible side
+/// faces, textured from the block atlas) in three levels of detail around the view centre: single blocks nearby,
+/// 4×4-block columns (tile repeated 2×2) further out and 8×8 columns at the rim. Painter's algorithm by ground
+/// distance, faded out at the edge of the patch so it blends into the flat map.
+fn block_mesh(t: &Terrain, cam: &Cam, tilt: f32, tex: TextureId, clip: Rect) -> Mesh {
+    // (column size in blocks, top tiles per side, half size of the square in blocks, grid alignment)
+    const LODS: [(i32, i32, i32, i32); 3] = [(1, 1, 32, 4), (4, 2, 128, 8), (8, 1, 224, 8)];
+    let ht = |y: f32| cam.h0 + (y - cam.h0) * tilt;
+    let (pcx, pcz) = ((t.cx * 4 + N3D * 2) as f64, (t.cz * 4 + N3D * 2) as f64);
+    let half = (N3D * 2) as f32;
+    let fade = |bx: f64, bz: f64| {
+        let e = ((bx - pcx).abs().max((bz - pcz).abs()) as f32) / half;
+        (1.0 - ((e - 0.72) / 0.28).clamp(0.0, 1.0)) * tilt.min(1.0)
+    };
+    let view = (cam.sy, cam.cy);
+    let clip = clip.expand(60.0);
+    let mut quads: Vec<Quad> = Vec::with_capacity(40_000);
+
+    let mut inner: Option<(i32, i32, i32)> = None;
+    for (lod, &(size, reps, rad, align)) in LODS.iter().enumerate() {
+        let origin = |c: f64| ((c - rad as f64) / align as f64).floor() as i32 * align;
+        let (ax, az, side) = (origin(cam.cx), origin(cam.cz), rad * 2);
+        let mut gz = az;
+        while gz < az + side {
+            let mut gx = ax;
+            while gx < ax + side {
+                let covered = inner.map(|(ix, iz, s)| gx >= ix && gx < ix + s && gz >= iz && gz < iz + s).unwrap_or(false);
+                if !covered {
+                    emit_column(&mut quads, t, cam, tilt, &ht, &fade, view, clip, gx, gz, size, reps, lod);
+                }
+                gx += size;
+            }
+            gz += size;
+        }
+        inner = Some((ax, az, side));
+    }
+
+    quads.sort_by(|a, b| a.key.total_cmp(&b.key));
+    let mut m = Mesh::with_texture(tex);
+    m.vertices.reserve(quads.len() * 4);
+    m.indices.reserve(quads.len() * 6);
+    for q in quads {
+        let i = m.vertices.len() as u32;
+        for k in 0..4 {
+            m.vertices.push(egui::epaint::Vertex { pos: q.p[k], uv: q.uv[k], color: q.c });
+        }
+        m.add_triangle(i, i + 1, i + 2);
+        m.add_triangle(i, i + 2, i + 3);
+    }
+    m
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_column(
+    quads: &mut Vec<Quad>,
+    t: &Terrain,
+    cam: &Cam,
+    _tilt: f32,
+    ht: &dyn Fn(f32) -> f32,
+    fade: &dyn Fn(f64, f64) -> f32,
+    view: (f32, f32),
+    clip: Rect,
+    gx: i32,
+    gz: i32,
+    size: i32,
+    reps: i32,
+    lod: usize,
+) {
+    let (x0, z0) = (gx as f64, gz as f64);
+    let (x1, z1) = (x0 + size as f64, z0 + size as f64);
+    let (mx, mz) = (x0 + size as f64 / 2.0, z0 + size as f64 / 2.0);
+    let Some(col) = t.column(mx, mz) else {
+        return;
+    };
+    let a = fade(mx, mz);
+    if a <= 0.01 {
+        return;
+    }
+    if !clip.expand(size as f32 * cam.zoom * 2.0).contains(cam.proj(mx, ht(col.top as f32), mz).0) {
+        return;
+    }
+    let key = cam.proj(mx, cam.h0, mz).1;
+    let alpha = (a * 255.0) as u8;
+    let col_of = |tint: [u8; 3], k: f32| {
+        let f = |v: u8| (v as f32 * k).clamp(0.0, 255.0) as u8;
+        Color32::from_rgba_unmultiplied(f(tint[0]), f(tint[1]), f(tint[2]), alpha)
+    };
+    let jitter = if lod < 2 { 0.94 + 0.12 * hash2(gx, gz) } else { 1.0 };
+    let tint = if col.surf.tinted() { col.rgb } else { [255, 255, 255] };
+    let y = col.top as f32;
+
+    // top face, the tile repeated `reps` × `reps` times
+    {
+        let mut k = jitter;
+        if col.water {
+            k *= 1.0 - ((SEA - col.raw) / 48.0).clamp(0.0, 0.55);
+        }
+        let c = col_of(tint, k);
+        let uv = blocks::uv(col.surf.top());
+        let n = reps as usize;
+        let mut pts: Vec<Pos2> = Vec::with_capacity((n + 1) * (n + 1));
+        for j in 0..=n {
+            for i in 0..=n {
+                let (fx, fz) = (i as f64 / n as f64, j as f64 / n as f64);
+                pts.push(cam.proj(x0 + (x1 - x0) * fx, ht(y), z0 + (z1 - z0) * fz).0);
+            }
+        }
+        let row = n + 1;
+        for j in 0..n {
+            for i in 0..n {
+                let p = [pts[j * row + i], pts[j * row + i + 1], pts[(j + 1) * row + i + 1], pts[(j + 1) * row + i]];
+                let u = [uv.min, pos2(uv.max.x, uv.min.y), uv.max, pos2(uv.min.x, uv.max.y)];
+                quads.push(Quad { key, p, uv: u, c });
+            }
+        }
+    }
+
+    // side faces that look towards the camera and drop to a lower neighbour
+    if col.water {
+        return;
+    }
+    let rh = (size / 2).max(1);
+    let max_rows = if size == 1 { 6 } else { 4 };
+    for (nx, nz) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        if nx * view.0 + nz * view.1 <= 0.0 {
+            continue;
+        }
+        let nt = t.column(mx + nx as f64 * size as f64, mz + nz as f64 * size as f64).map(|c| c.top).unwrap_or(col.top);
+        let dh = col.top - nt;
+        if dh <= 0 {
+            continue;
+        }
+        let rows = ((dh + rh - 1) / rh).min(max_rows);
+        let shade = if nx != 0.0 { 0.62 } else { 0.8 } * jitter;
+        for r in 0..rows {
+            let y_hi = col.top - r * rh;
+            let y_lo = if r == rows - 1 { nt } else { y_hi - rh };
+            let tile = if r * rh >= 4 { T::Stone } else { col.surf.side(r, y_hi) };
+            let corner = |xx: f64, yy: i32, zz: f64| cam.proj(xx, ht(yy as f32), zz).0;
+            let p = if nx > 0.0 {
+                [corner(x1, y_hi, z0), corner(x1, y_hi, z1), corner(x1, y_lo, z1), corner(x1, y_lo, z0)]
+            } else if nx < 0.0 {
+                [corner(x0, y_hi, z1), corner(x0, y_hi, z0), corner(x0, y_lo, z0), corner(x0, y_lo, z1)]
+            } else if nz > 0.0 {
+                [corner(x1, y_hi, z1), corner(x0, y_hi, z1), corner(x0, y_lo, z1), corner(x1, y_lo, z1)]
+            } else {
+                [corner(x0, y_hi, z0), corner(x1, y_hi, z0), corner(x1, y_lo, z0), corner(x0, y_lo, z0)]
+            };
+            let mut push = |tile: T, c: Color32| {
+                let uv = blocks::uv(tile);
+                quads.push(Quad { key, p, uv: [uv.min, pos2(uv.max.x, uv.min.y), uv.max, pos2(uv.min.x, uv.max.y)], c });
+            };
+            push(tile, col_of([255, 255, 255], shade));
+            if r == 0 && col.surf.side_overlay() {
+                push(T::GrassOverlay, col_of(col.rgb, shade));
+            }
+        }
+    }
 }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {

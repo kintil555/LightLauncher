@@ -361,8 +361,16 @@ pub fn card_frame<R>(ui: &mut egui::Ui, radius: f32, margin: i8, add: impl FnOnc
 /// top, so the scrim covers the dock and the app. It is deliberately not re-raised every frame: dropdowns
 /// (combo boxes) opened inside a modal must stay above it. Returns true when the dim area was clicked
 /// (ignored while a dropdown is open, so closing a dropdown does not close the modal).
-pub fn scrim(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug) -> bool {
+///
+/// egui keeps the layer order of hidden areas, and clicking the scrim (to dismiss) raises it above the modal
+/// window. On the next open the scrim then covered the window. So every frame (unless a dropdown is open, which
+/// must stay on top) the scrim is raised first and the modal window `win_id` right after it.
+pub fn scrim(ctx: &egui::Context, key: impl std::hash::Hash + std::fmt::Debug, win_id: egui::Id) -> bool {
     let id = egui::Id::new(("scrim", key));
+    if !egui::Popup::is_any_open(ctx) {
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, id));
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, win_id));
+    }
     let screen = ctx.content_rect();
     let mut clicked = false;
     egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
@@ -405,7 +413,7 @@ pub fn glass_window_ex<R>(
     let mut open = open;
     let mut win = egui::Window::new(title).id(win_id).collapsible(false).resizable(false).anchor(anchor, offset);
     if modal {
-        let clicked = scrim(ctx, ("glass_window", title));
+        let clicked = scrim(ctx, ("glass_window", title), win_id);
         let esc = open.is_some() && !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if dismiss && (clicked || esc) {
             if let Some(o) = open.as_deref_mut() {

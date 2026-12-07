@@ -684,7 +684,7 @@ impl SettingsUi {
         let screen = ctx.content_rect();
         let mut close = !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape));
 
-        if theme::scrim(ctx, "app_settings") {
+        if theme::scrim(ctx, "app_settings", egui::Id::new("app_settings_window")) {
             close = true;
         }
 
