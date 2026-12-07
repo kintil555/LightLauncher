@@ -213,6 +213,17 @@ mod win {
         let _ = stream.write_all(body.as_bytes());
     }
 
+    /// Drops WebView2's disk caches once per launcher run (before the first view exists) so they cannot pile up.
+    fn clean_cache() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            let d = store::root().join("webview").join("EBWebView").join("Default");
+            for sub in ["Cache", "Code Cache", "GPUCache", "DawnCache", "GrShaderCache", "Service Worker/CacheStorage"] {
+                let _ = std::fs::remove_dir_all(d.join(sub));
+            }
+        });
+    }
+
     struct Inline {
         key: String,
         url: String,
@@ -250,6 +261,7 @@ mod win {
                 let Some(rect) = here else {
                     return;
                 };
+                clean_cache();
                 let mut context = WebContext::new(Some(store::root().join("webview")));
                 let b = px(ctx, rect);
                 let built = WebViewBuilder::new_with_web_context(&mut context)

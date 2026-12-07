@@ -904,8 +904,11 @@ impl SettingsUi {
                     .desired_width(w),
             );
             if r.changed() {
-                save(&self.settings);
                 self.test_text = None;
+            }
+            if r.lost_focus() {
+                // written once when editing ends, not on every keystroke
+                save(&self.settings);
             }
             if crate::theme::btn(ui, "Browse…").clicked() {
                 if let Some(p) = rfd::FileDialog::new().set_title("Select java executable").pick_file() {

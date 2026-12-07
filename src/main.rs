@@ -1939,14 +1939,18 @@ impl App {
                 }
             }
             Tab::Logs => {
-                let lines = self.logs.lock().unwrap().get(id).cloned().unwrap_or_default();
+                // no per-frame clone: only the visible rows are laid out, straight from the shared buffer
+                let logs = self.logs.lock().unwrap();
+                let lines: &[String] = logs.get(id).map(|v| v.as_slice()).unwrap_or(&[]);
                 card(ui, |ui| {
-                    ScrollArea::vertical().stick_to_bottom(true).max_height(360.0).show(ui, |ui| {
-                        if lines.is_empty() {
-                            ui.label(RichText::new("No logs yet.").color(MUTED));
-                        }
-                        for l in lines {
-                            ui.label(RichText::new(l).monospace().color(MUTED));
+                    if lines.is_empty() {
+                        ui.label(RichText::new("No logs yet.").color(MUTED));
+                        return;
+                    }
+                    let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
+                    ScrollArea::vertical().stick_to_bottom(true).max_height(360.0).auto_shrink([false, true]).show_rows(ui, row_h, lines.len(), |ui, range| {
+                        for l in &lines[range] {
+                            ui.add(egui::Label::new(RichText::new(l.as_str()).monospace().color(MUTED)).truncate());
                         }
                     });
                 });
