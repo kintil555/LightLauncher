@@ -639,7 +639,7 @@ fn map_url_ok(u: &tauri::Url) -> bool {
 #[tauri::command]
 fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     use tauri::{LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl};
-    let target: tauri::Url = url.parse().map_err(|e: tauri::url::ParseError| e.to_string())?;
+    let target: tauri::Url = url.parse().map_err(|e: <tauri::Url as std::str::FromStr>::Err| e.to_string())?;
     if !map_url_ok(&target) {
         return Err("Only wkd.gg can be shown here".into());
     }
