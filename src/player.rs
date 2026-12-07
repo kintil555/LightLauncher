@@ -257,7 +257,13 @@ mod win {
         last_seen: Instant,
         /// last bounds sent to WebView2 (physical px); resizing it every frame makes playback stutter
         last_bounds: (i32, i32, u32, u32),
+    /// last time the card moved (scroll / resize); the view stays hidden until it has been still for SETTLE
+        moved: Instant,
     }
+
+    /// Moving a native child window every frame makes WebView2 flash black, so it is hidden while the card
+    /// moves (the card shows the thumbnail meanwhile) and shown again once the card has been still this long.
+    const SETTLE: Duration = Duration::from_millis(160);
 
     thread_local! {
         static INLINE: RefCell<Option<Inline>> = const { RefCell::new(None) };
@@ -296,7 +302,7 @@ mod win {
                     .with_bounds(bounds(b))
                     .build_as_child(frame);
                 match built {
-                    Ok(view) => *slot = Some(Inline { key, url, view, _context: context, visible: true, last_seen: Instant::now(), last_bounds: b }),
+                    Ok(view) => *slot = Some(Inline { key, url, view, _context: context, visible: true, last_seen: Instant::now(), last_bounds: b, moved: Instant::now() - SETTLE }),
                     Err(_) => {
                         // no WebView2 runtime: fall back to the browser
                         ACTIVE.with(|a| *a.borrow_mut() = None);
@@ -323,12 +329,22 @@ mod win {
                 Some(rect) => {
                     let b = px(ctx, rect);
                     if b != inl.last_bounds {
+                        // moved: reposition while hidden, no black frames while scrolling
+                        if inl.visible {
+                            let _ = inl.view.set_visible(false);
+                            inl.visible = false;
+                        }
                         let _ = inl.view.set_bounds(bounds(b));
                         inl.last_bounds = b;
+                        inl.moved = Instant::now();
                     }
                     if !inl.visible {
-                        let _ = inl.view.set_visible(true);
-                        inl.visible = true;
+                        if inl.moved.elapsed() >= SETTLE {
+                            let _ = inl.view.set_visible(true);
+                            inl.visible = true;
+                        } else {
+                            ctx.request_repaint_after(Duration::from_millis(60));
+                        }
                     }
                     inl.last_seen = Instant::now();
                 }
