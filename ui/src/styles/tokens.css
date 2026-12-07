@@ -12,6 +12,9 @@
   --panel: rgb(29 31 35);     /* col_panel */
   --card: rgb(39 41 46);      /* col_card */
   --card-hover: rgb(52 54 60);/* col_card_hover */
+  --accent-dim: rgb(22 174 85);
+  --on-accent: #0b1410;
+  --modal: rgb(29 31 35);
   --radius: 12px;
   --font: "Inter", system-ui, sans-serif;
   --font-mc: "MinecraftFive", "Inter", sans-serif;
@@ -29,10 +32,25 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .muted { color: var(--muted); }
 
 .btn:disabled { opacity: .45; cursor: default; transform: none; box-shadow: none; }
-.btn.accent { background: var(--accent); color: #0b1410; font-weight: 600; }
+.btn.accent { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn.danger { background: var(--danger); color: #fff; }
 .inp, select.inp { background: var(--card); color: var(--text); border: 0; border-radius: 10px; padding: 8px 12px; font: inherit; }
 .row { display: flex; gap: 8px; align-items: center; }
 .bar { height: 6px; border-radius: 3px; background: var(--card-hover); overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--accent); transition: width .15s; }
 .err { color: var(--danger); }
+
+/* Frosted glass look (Preferences > Glass). backdrop-filter only on the bars/modals: never on an ancestor of a
+   video iframe, a compositing layer there makes WebView2 flash black while scrolling. */
+html.glass { --bg: rgb(16 18 36); --panel: rgba(255, 255, 255, .07); --card: rgba(255, 255, 255, .08); --card-hover: rgba(255, 255, 255, .17); --modal: rgba(16, 18, 30, .82); }
+html.glass body { background: linear-gradient(rgba(10, 12, 24, .35), rgba(10, 12, 24, .35)), url("/glass_bg.jpg") center / cover fixed, var(--bg); }
+html.glass .glassy { backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); }
+.tabs-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.chip { background: var(--card); border: 1px solid transparent; border-radius: 999px; padding: 5px 14px; }
+.chip.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.chip:hover { border-color: var(--accent-dim); }
+.grow { flex: 1; min-width: 0; }
+.stack { display: grid; gap: 10px; }
+.ok { color: var(--accent); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--card-hover); border-radius: 4px; }

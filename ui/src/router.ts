@@ -9,7 +9,7 @@ export const router = createRouter({
     { path: "/instances", name: "instances", component: () => import("./pages/Instances.vue"), meta: { title: "Instances" } },
     { path: "/instances/:id", name: "instance", component: () => import("./pages/InstanceDetail.vue"), meta: { title: "Instance" } },
     { path: "/project/:id", name: "project", component: () => import("./pages/Project.vue"), meta: { title: "Project" } },
-    { path: "/settings", name: "settings", component: () => import("./pages/Settings.vue"), meta: { title: "Settings" } },
+        { path: "/skins", name: "skins", component: () => import("./pages/Skins.vue"), meta: { title: "Skins" } },
     { path: "/seedmap", name: "seedmap", component: () => import("./pages/SeedMap.vue"), meta: { title: "Seed Map" } },
   ],
 });

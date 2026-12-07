@@ -1,16 +1,112 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { gameVersions, instanceWorlds, mapHide, mapShow, type World } from "../api";
+import { app } from "../app";
 
-// A plain <iframe> replaces the whole child-WebView machinery of the egui app (src/player.rs).
-// NOTE: cross-origin, so the page cannot fill WKD's seed form from here. wkd.gg's `s=` token format is not
-// reverse-engineered yet (see MIGRATION.md); until then the user types the seed inside the embedded page.
-const src = ref("https://wkd.gg/minecraft/world-explorer/?latest=release");
+// WKD World Explorer in a native child webview (an iframe cannot fill the site's seed form).
+// The seed / version travel in the URL fragment; an init script inside the page reads them.
+const area = ref<HTMLDivElement>();
+const seed = ref("");
+const version = ref("");
+const versions = ref<string[]>([]);
+const pickInst = ref("");
+const worlds = ref<World[]>([]);
+const source = ref("");
+const error = ref("");
+let applied: { seed: string; version: string } | null = null;
+let ro: ResizeObserver | undefined;
+
+const hidden = computed(() => app.accountOpen || app.settingsOpen || app.newOpen || Object.values(app.overlays).some(Boolean));
+
+function url(): string {
+  const frag: string[] = [];
+  const s = seed.value.trim();
+  if (s) frag.push(`lbseed=${encodeURIComponent(seed.value.trim())}`);
+  if (version.value) frag.push(`lbver=${encodeURIComponent(version.value)}`);
+  return `https://wkd.gg/minecraft/world-explorer/?latest=release#${frag.join("&")}`;
+}
+
+async function place() {
+  const el = area.value;
+  if (!el || hidden.value) return;
+  const r = el.getBoundingClientRect();
+  try {
+    await mapShow(url(), r.left, r.top, r.width, r.height);
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
+/** Load the typed seed / chosen version into the map (not on every keystroke). */
+function load() {
+  applied = { seed: seed.value, version: version.value };
+  void place();
+}
+
+async function pickInstance() {
+  worlds.value = pickInst.value ? await instanceWorlds(pickInst.value) : [];
+}
+function pickWorld(i: number) {
+  const w = worlds.value[i];
+  if (!w) return;
+  if (w.seed) {
+    seed.value = w.seed;
+    source.value = w.name;
+  }
+  const iv = app.instances.find((x) => x.id === pickInst.value)?.version ?? "";
+  version.value = w.version && versions.value.includes(w.version) ? w.version : versions.value.includes(iv) ? iv : "";
+  load();
+}
+
+onMounted(async () => {
+  try {
+    versions.value = (await gameVersions()).filter((v) => v.kind === "release").map((v) => v.id);
+  } catch (e) {
+    error.value = String(e);
+  }
+  if (area.value) {
+    ro = new ResizeObserver(() => void place());
+    ro.observe(area.value);
+  }
+  window.addEventListener("resize", place);
+  load();
+});
+onUnmounted(() => {
+  ro?.disconnect();
+  window.removeEventListener("resize", place);
+  void mapHide();
+});
+watch(hidden, (h) => {
+  if (h) void mapHide();
+  else void place();
+});
+watch(version, () => {
+  if (applied && version.value !== applied.version) load();
+});
 </script>
 
 <template>
-  <iframe class="map" :src="src" allow="fullscreen" referrerpolicy="strict-origin-when-cross-origin" />
+  <div class="page-map">
+    <div class="row top">
+      <h2>Seed Map</h2><span v-if="source" class="muted">• {{ source }}</span>
+      <label>Seed</label>
+      <input v-model="seed" class="inp" placeholder="number or text" @input="source = ''" @keydown.enter="load" />
+      <button class="btn" @click="load">Load</button>
+      <select v-model="version" class="inp"><option value="">Latest</option><option v-for="v in versions" :key="v" :value="v">{{ v }}</option></select>
+      <select v-model="pickInst" class="inp" @change="pickInstance"><option value="">From instance…</option><option v-for="i in app.instances" :key="i.id" :value="i.id">{{ i.name }}</option></select>
+      <select v-if="pickInst" class="inp" @change="pickWorld(Number(($event.target as HTMLSelectElement).value))">
+        <option value="" disabled selected>{{ worlds.length ? "World…" : "No worlds" }}</option>
+        <option v-for="(w, i) in worlds" :key="w.name" :value="i">{{ w.name }}  {{ w.version ?? "" }}</option>
+      </select>
+    </div>
+    <p v-if="error" class="err">{{ error }}</p>
+    <div ref="area" class="area card" />
+  </div>
 </template>
 
 <style scoped>
-.map { width: 100%; height: calc(100vh - 150px); border: 0; border-radius: var(--radius); background: #000; }
+.page-map { display: grid; grid-template-rows: auto auto 1fr; height: calc(100vh - 60px - 96px); gap: 8px; }
+.top { flex-wrap: wrap; }
+h2 { margin: 0; }
+.area { min-height: 200px; padding: 0; }
 </style>

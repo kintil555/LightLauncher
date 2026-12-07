@@ -8,8 +8,9 @@ description = "LightLauncher (Tauri shell: Vue frontend in ../ui, Rust backend i
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["unstable"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 lightlauncher-core = { path = "../crates/core" }
 rfd = "0.15"
+base64 = "0.22"

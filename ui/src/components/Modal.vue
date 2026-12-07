@@ -1,0 +1,21 @@
+<script setup lang="ts">
+defineProps<{ title: string; width?: number }>();
+const emit = defineEmits<{ close: [] }>();
+</script>
+
+<template>
+  <Teleport to="body">
+    <div class="veil" @mousedown.self="emit('close')">
+      <section class="modal" :style="{ width: (width ?? 460) + 'px' }">
+        <header class="row"><h3>{{ title }}</h3><span style="flex: 1" /><button class="btn" @click="emit('close')">✕</button></header>
+        <slot />
+      </section>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.veil { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .45); display: grid; place-items: center; }
+.modal { max-width: 94vw; max-height: 86vh; overflow: auto; background: var(--modal); border: 1px solid var(--card-hover); border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
+h3 { margin: 0; }
+</style>

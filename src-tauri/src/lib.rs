@@ -1,7 +1,7 @@
 //! Tauri shell. Every command is a thin wrapper over `lightlauncher-core`; blocking work runs on
 //! Tauri's async runtime threads (`async` commands + `spawn_blocking`) so the UI never freezes.
 //! Long jobs (downloads, launch) run on core threads and report through the `progress` event.
-use lightlauncher_core::{appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, runtime, settings, skins, store, updater, Notify};
+use lightlauncher_core::{nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, runtime, settings, skins, store, updater, Notify};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -397,8 +397,13 @@ fn skin_select(id: String) -> Result<skins::Saved, String> {
 }
 
 #[tauri::command]
-fn skin_import(name: String, data_url: String, slim: bool, cape: Option<String>) -> Result<skins::Saved, String> {
-    skins::import_data_url(&name, &data_url, slim, cape)
+fn skin_import(name: String, data_url: String, slim: bool, cape: Option<String>, uuid: Option<String>) -> Result<skins::Saved, String> {
+    skins::import_data_url(&name, &data_url, slim, cape, uuid)
+}
+
+#[tauri::command]
+fn skin_mark_imported(uuid: String) -> Result<skins::Saved, String> {
+    skins::mark_imported(&uuid)
 }
 
 fn token(state: &AppState) -> Result<String, String> {
@@ -526,6 +531,142 @@ fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
 
+// ---------- Instance extras ----------
+
+#[derive(Serialize)]
+struct LastWorld {
+    name: String,
+    icon: Option<String>,
+}
+
+/// Most recently played world of an instance (name + icon.png as data URL), for the Home cards.
+#[tauri::command]
+fn last_world(id: String) -> Option<LastWorld> {
+    use base64::Engine;
+    let w = nbt::instance_worlds(&store::instance_dir(&id)).into_iter().next()?;
+    let icon = std::fs::read(w.folder.join("icon.png")).ok().map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
+    Some(LastWorld { name: w.name, icon })
+}
+
+fn content_path(id: &str, folder: &str, name: &str) -> Result<std::path::PathBuf, String> {
+    if !["mods", "resourcepacks", "shaderpacks", "datapacks", "saves"].contains(&folder) || name.contains(['/', '\\']) || name.starts_with('.') || name.is_empty() {
+        return Err("Invalid path".into());
+    }
+    Ok(store::instance_dir(id).join(folder).join(name))
+}
+
+/// Enables / disables a mod or pack by adding / removing the `.disabled` suffix.
+#[tauri::command]
+fn content_toggle(id: String, folder: String, name: String) -> Result<(), String> {
+    let p = content_path(&id, &folder, &name)?;
+    let target = match name.strip_suffix(".disabled") {
+        Some(n) => p.with_file_name(n),
+        None => p.with_file_name(format!("{name}.disabled")),
+    };
+    std::fs::rename(p, target).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn content_delete(id: String, folder: String, name: String) -> Result<(), String> {
+    let p = content_path(&id, &folder, &name)?;
+    if p.is_dir() {
+        std::fs::remove_dir_all(p).map_err(|e| e.to_string())
+    } else {
+        std::fs::remove_file(p).map_err(|e| e.to_string())
+    }
+}
+
+/// Reads a small file (skin PNG) as base64 for the frontend.
+#[tauri::command]
+fn read_file_b64(path: String) -> Result<String, String> {
+    use base64::Engine;
+    let md = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if md.len() > 2_000_000 {
+        return Err("File is too large".into());
+    }
+    std::fs::read(&path).map(|b| base64::engine::general_purpose::STANDARD.encode(b)).map_err(|e| e.to_string())
+}
+
+// ---------- Seed map (embedded WKD World Explorer) ----------
+
+#[derive(Serialize)]
+struct WorldOut {
+    name: String,
+    /// string: seeds exceed JS safe integers
+    seed: Option<String>,
+    version: Option<String>,
+    last_played: i64,
+    player: Option<([f64; 3], i32)>,
+}
+
+#[tauri::command]
+fn instance_worlds(id: String) -> Vec<WorldOut> {
+    nbt::instance_worlds(&store::instance_dir(&id))
+        .into_iter()
+        .map(|w| WorldOut { name: w.name, seed: w.seed.map(|s| s.to_string()), version: w.version, last_played: w.last_played, player: w.player })
+        .collect()
+}
+
+/// Fills the site's own seed form from the URL fragment (`#lbseed=..&lbver=..`); the seed form cannot be reached from the app page.
+const MAP_INIT_JS: &str = r#"(function(){
+if(window.top!==window)return;
+var last=null;
+function arg(k){var m=location.hash.match(new RegExp('[#&]'+k+'=([^&]*)'));return m?decodeURIComponent(m[1]):null;}
+function setv(el,v){var proto=el.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(el,v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
+function hasTok(t,v){var i=t.indexOf(v);while(i>=0){var a=i===0||/\s/.test(t[i-1]),b=i+v.length>=t.length||/\s/.test(t[i+v.length]);if(a&&b)return true;i=t.indexOf(v,i+1);}return false;}
+window.lbApply=function(){
+ var seed=arg('lbseed'),ver=arg('lbver'),key=(seed||'')+'|'+(ver||'');
+ if(seed===null||key===last)return;
+ var tries=0;
+ (function t(){
+  var inp=document.querySelector('input[aria-label*="seed" i],input[name*="seed" i],input[id*="seed" i],input[placeholder*="seed" i]');
+  var btn=[].slice.call(document.querySelectorAll('button')).find(function(b){return /^\s*load\s*$/i.test(b.textContent);});
+  var sel=null,opt=null;
+  if(ver){[].slice.call(document.querySelectorAll('select')).some(function(s){var o=[].slice.call(s.options).find(function(o){return hasTok(o.text,ver);});if(o){sel=s;opt=o;return true;}return false;});}
+  if(inp&&btn&&(!ver||opt||tries>=40)){if(sel)setv(sel,opt.value);setv(inp,seed);btn.click();last=key;return;}
+  if(++tries<120)setTimeout(t,200);
+ })();
+};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',window.lbApply);else window.lbApply();
+window.addEventListener('hashchange',window.lbApply);
+})();"#;
+
+fn map_url_ok(u: &tauri::Url) -> bool {
+    u.scheme() == "about" || (u.scheme() == "https" && matches!(u.host_str(), Some("wkd.gg") | Some("www.wkd.gg")))
+}
+
+/// Shows the WKD map as a child webview over the given rectangle (CSS px, relative to the window).
+#[tauri::command]
+fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    use tauri::{LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl};
+    let target: tauri::Url = url.parse().map_err(|e: tauri::url::ParseError| e.to_string())?;
+    if !map_url_ok(&target) {
+        return Err("Only wkd.gg can be shown here".into());
+    }
+    let (pos, size) = (LogicalPosition::new(x, y), LogicalSize::new(w.max(10.0), h.max(10.0)));
+    if let Some(wv) = app.get_webview("map") {
+        wv.set_position(pos).map_err(|e| e.to_string())?;
+        wv.set_size(size).map_err(|e| e.to_string())?;
+        // Only the fragment changes between seeds: the page applies it itself, no reload.
+        let same_page = wv.url().map(|c| c.as_str().split('#').next() == target.as_str().split('#').next()).unwrap_or(false);
+        if !same_page || wv.url().map(|c| c.fragment() != target.fragment()).unwrap_or(true) {
+            wv.navigate(target).map_err(|e| e.to_string())?;
+        }
+        wv.show().map_err(|e| e.to_string())
+    } else {
+        let win = app.get_window("main").ok_or("No main window")?;
+        let b = WebviewBuilder::new("map", WebviewUrl::External(target)).initialization_script(MAP_INIT_JS).on_navigation(map_url_ok);
+        win.add_child(b, pos, size).map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+fn map_hide(app: AppHandle) {
+    if let Some(wv) = app.get_webview("map") {
+        let _ = wv.hide();
+    }
+}
+
 // ---------- Downloads ----------
 
 #[tauri::command]
@@ -605,6 +746,7 @@ pub fn run() {
             skin_delete,
             skin_select,
             skin_import,
+            skin_mark_imported,
             skin_profile,
             skin_apply,
             scan_storage,
@@ -621,6 +763,13 @@ pub fn run() {
             install_update,
             restart_app,
             app_version,
+            last_world,
+            content_toggle,
+            content_delete,
+            read_file_b64,
+            instance_worlds,
+            map_show,
+            map_hide,
             get_settings,
             save_settings,
         ])

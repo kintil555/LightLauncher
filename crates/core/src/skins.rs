@@ -208,9 +208,27 @@ pub fn fetch_profile(token: &str) -> Result<Profile, String> {
 }
 
 /// Saves the account's current skin as a preset (once per account uuid when `uuid` is given).
-pub fn import_data_url(name: &str, data_url: &str, slim: bool, cape: Option<String>) -> Result<Saved, String> {
+pub fn import_data_url(name: &str, data_url: &str, slim: bool, cape: Option<String>, uuid: Option<String>) -> Result<Saved, String> {
     let b = data_url.split_once(',').map(|x| x.1).ok_or("Bad skin data")?;
-    upsert(None, name.to_string(), slim, cape, Some(b.to_string()))
+    upsert(None, name.to_string(), slim, cape, Some(b.to_string()))?;
+    let mut s = load();
+    if let Some(u) = uuid {
+        if !s.imported.contains(&u) {
+            s.imported.push(u);
+        }
+    }
+    save(&s)?;
+    Ok(s)
+}
+
+/// Remembers that this account's skin was looked at, without importing it.
+pub fn mark_imported(uuid: &str) -> Result<Saved, String> {
+    let mut s = load();
+    if !s.imported.iter().any(|u| u == uuid) {
+        s.imported.push(uuid.to_string());
+        save(&s)?;
+    }
+    Ok(s)
 }
 
 fn upload_skin(token: &str, png: &[u8], slim: bool) -> Result<(), String> {

@@ -76,3 +76,85 @@ export interface ProjectInfo {
 }
 export const projectInfo = (id: string) => invoke<ProjectInfo>("project_info", { id });
 export const openUrl = (url: string) => invoke<void>("open_url", { url });
+
+// ---------- modpacks ----------
+export interface ProjVersion {
+  id: string; project: string; name: string; number: string; vtype: string; game_versions: string[]; loaders: string[];
+  url: string; filename: string; sha1: string | null;
+  [k: string]: unknown;
+}
+export const curseforgeAvailable = () => invoke<boolean>("curseforge_available");
+export const installModpack = (project: string, version: string, url: string, filename: string, update: string | null) =>
+  invoke<void>("install_modpack", { project, version, url, filename, update });
+export const importModpack = (path: string) => invoke<void>("import_modpack", { path });
+export const projectVersionsAll = (project: string) => invoke<ProjVersion[]>("project_versions", { project, mc: null, loaders: [] });
+export const versionLabel = (v: ProjVersion) => {
+  const mc = v.game_versions[v.game_versions.length - 1] ?? "?";
+  return `${v.name || v.number}  (${mc}, ${v.loaders.join("/")})`;
+};
+
+// ---------- account ----------
+export type AuthInfo =
+  | { state: "idle" } | { state: "code"; code: string; uri: string }
+  | { state: "working"; message: string } | { state: "error"; message: string };
+export interface AccountState { account: { name: string; uuid: string } | null; auth: AuthInfo; client_id: string }
+export const accountState = () => invoke<AccountState>("account_state");
+export const loginStart = (clientId: string) => invoke<void>("login_start", { clientId });
+export const signOut = () => invoke<void>("sign_out");
+
+// ---------- skins ----------
+export interface SkinEntry { id: string; name: string; slim: boolean; cape: string | null }
+export interface SkinsSaved { selected: string | null; skins: SkinEntry[]; imported: string[] }
+export interface Cape { id: string; alias: string; active: boolean; png: string }
+export interface SkinProfile { skin: string | null; slim: boolean; capes: Cape[] }
+export const skinsList = () => invoke<SkinsSaved>("skins_list");
+export const skinTexture = (id: string) => invoke<string>("skin_texture", { id });
+export const skinUpsert = (id: string | null, name: string, slim: boolean, cape: string | null, png: string | null) =>
+  invoke<SkinsSaved>("skin_upsert", { id, name, slim, cape, png });
+export const skinDelete = (id: string) => invoke<SkinsSaved>("skin_delete", { id });
+export const skinSelect = (id: string) => invoke<SkinsSaved>("skin_select", { id });
+export const skinImport = (name: string, dataUrl: string, slim: boolean, cape: string | null, uuid: string | null) =>
+  invoke<SkinsSaved>("skin_import", { name, dataUrl, slim, cape, uuid });
+export const skinMarkImported = (uuid: string) => invoke<SkinsSaved>("skin_mark_imported", { uuid });
+export const skinProfile = () => invoke<SkinProfile>("skin_profile");
+export const skinApply = (id: string, ownedCapes: string[]) => invoke<void>("skin_apply", { id, ownedCapes });
+export const readFileB64 = (path: string) => invoke<string>("read_file_b64", { path });
+
+// ---------- storage / data folder ----------
+export interface UsageItem { name: string; path: string; size: number }
+export interface Usage {
+  root: string; total: number; parts: [string, number][]; cache: UsageItem[]; unused_versions: UsageItem[];
+  orphans: UsageItem[]; runtimes: UsageItem[];
+}
+export interface Mig { running: boolean; stage: string; done: number; total: number; result: { Ok: string } | { Err: string } | null }
+export interface Locations { data: string; config: string; client_id_from_env: boolean; curseforge_key_set: boolean }
+export const scanStorage = () => invoke<Usage>("scan_storage");
+export const deletePaths = (paths: string[]) => invoke<number>("delete_paths", { paths });
+export const testJava = (path: string) => invoke<string>("test_java", { path });
+export const migrateData = (dst: string, deleteOld: boolean) => invoke<void>("migrate_data", { dst, deleteOld });
+export const migrationState = () => invoke<Mig>("migration_state");
+export const locations = () => invoke<Locations>("locations");
+export const saveCurseforgeKey = (key: string) => invoke<void>("save_curseforge_key", { key });
+export const openPath = (path: string) => invoke<void>("open_path", { path });
+export const pickFile = (name: string, exts: string[]) => invoke<string | null>("pick_file", { name, exts });
+export const pickFolder = () => invoke<string | null>("pick_folder");
+
+// ---------- updater ----------
+export type UpdateState =
+  | { state: "idle" } | { state: "available"; data: { version: string; url: string; notes: string } }
+  | { state: "downloading" } | { state: "ready" } | { state: "error"; data: string };
+export const updateState = () => invoke<UpdateState>("update_state");
+export const installUpdate = () => invoke<void>("install_update");
+export const restartApp = () => invoke<void>("restart_app");
+export const appVersion = () => invoke<string>("app_version");
+
+// ---------- instance extras ----------
+export const lastWorld = (id: string) => invoke<{ name: string; icon: string | null } | null>("last_world", { id });
+export const contentToggle = (id: string, folder: Folder, name: string) => invoke<void>("content_toggle", { id, folder, name });
+export const contentDelete = (id: string, folder: Folder, name: string) => invoke<void>("content_delete", { id, folder, name });
+
+// ---------- seed map ----------
+export interface World { name: string; seed: string | null; version: string | null; last_played: number; player: [[number, number, number], number] | null }
+export const instanceWorlds = (id: string) => invoke<World[]>("instance_worlds", { id });
+export const mapShow = (url: string, x: number, y: number, w: number, h: number) => invoke<void>("map_show", { url, x, y, w, h });
+export const mapHide = () => invoke<void>("map_hide");
