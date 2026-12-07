@@ -13,6 +13,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub type Logs = Arc<Mutex<HashMap<String, Vec<String>>>>;
+
+/// Max log lines kept per instance (the game can print forever; the oldest lines are dropped).
+const MAX_LOG_LINES: usize = 4000;
+
+/// Appends a log line, keeping memory bounded.
+pub fn push_log(logs: &Logs, id: &str, msg: String) {
+    let mut g = logs.lock().unwrap();
+    let v = g.entry(id.to_string()).or_default();
+    v.push(msg);
+    if v.len() > MAX_LOG_LINES + 500 {
+        v.drain(..v.len() - MAX_LOG_LINES);
+    }
+}
 /// instance id -> child (None while still preparing files)
 pub type Running = Arc<Mutex<HashMap<String, Option<Arc<Mutex<Child>>>>>>;
 
@@ -189,7 +202,7 @@ pub fn launch(inst: store::Instance, entry: VersionEntry, dls: Downloads, ctx: e
         let log = {
             let (logs, id, ctx) = (logs.clone(), inst.id.clone(), ctx.clone());
             move |m: String| {
-                logs.lock().unwrap().entry(id.clone()).or_default().push(m);
+                push_log(&logs, &id, m);
                 ctx.request_repaint();
             }
         };

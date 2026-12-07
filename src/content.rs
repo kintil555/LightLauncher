@@ -37,7 +37,7 @@ pub fn install(inst: store::Instance, project: String, title: String, ptype: Str
     ctx.request_repaint();
     std::thread::spawn(move || {
         let log = |m: String| {
-            logs.lock().unwrap().entry(inst.id.clone()).or_default().push(m);
+            crate::launch::push_log(&logs, &inst.id, m);
             ctx.request_repaint();
         };
         let res = run(&inst, &project, &ptype, &dls, dl, &ctx, &log);

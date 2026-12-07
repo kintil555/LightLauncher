@@ -177,7 +177,7 @@ fn parse_curseforge(m: &Value) -> Result<Pack, String> {
 }
 
 fn push_log(env: &Env, id: &str, msg: String) {
-    env.logs.lock().unwrap().entry(id.to_string()).or_default().push(msg);
+    crate::launch::push_log(&env.logs, id, msg);
     env.ctx.request_repaint();
 }
 

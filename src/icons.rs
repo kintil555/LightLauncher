@@ -1,12 +1,14 @@
 //! Async icon cache: downloads / extracts an image on a worker thread, decodes it to a small
 //! texture and hands it back on a later frame.
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 
 const MAX_ACTIVE: usize = 6;
 const ICON_PX: u32 = 96;
+/// Decoded textures kept; the oldest are dropped (freeing GPU memory) and reload on demand.
+const MAX_READY: usize = 300;
 
 enum State {
     Loading,
@@ -17,6 +19,8 @@ enum State {
 #[derive(Default)]
 struct Inner {
     map: HashMap<String, State>,
+    /// Keys of Ready textures, oldest first.
+    order: VecDeque<String>,
     active: usize,
 }
 
@@ -91,6 +95,14 @@ impl Icons {
             };
             {
                 let mut g = me.inner.lock().unwrap();
+                if matches!(st, State::Ready(_)) {
+                    g.order.push_back(key.clone());
+                    while g.order.len() > MAX_READY {
+                        if let Some(old) = g.order.pop_front() {
+                            g.map.remove(&old);
+                        }
+                    }
+                }
                 g.map.insert(key, st);
                 g.active -= 1;
             }

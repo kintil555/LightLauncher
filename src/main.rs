@@ -724,7 +724,7 @@ impl App {
     }
 
     fn log(&mut self, id: &str, msg: String) {
-        self.logs.lock().unwrap().entry(id.to_string()).or_default().push(msg);
+        launch::push_log(&self.logs, id, msg);
     }
 
     fn find_entry(&self, v: &str) -> Option<VersionEntry> {
@@ -779,7 +779,7 @@ impl App {
         let (dls, ctx, logs, running) = (self.downloads.clone(), ctx.clone(), self.logs.clone(), self.running.clone());
         std::thread::spawn(move || {
             let log = |m: String| {
-                logs.lock().unwrap().entry(inst.id.clone()).or_default().push(m);
+                launch::push_log(&logs, &inst.id, m);
                 ctx.request_repaint();
             };
             let java = match runtime::major_for(&entry).and_then(|m| runtime::ensure(&inst.java, m, &dls, &ctx, &log)) {
