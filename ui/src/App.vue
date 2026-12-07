@@ -97,7 +97,7 @@ async function toggle() {
           </div>
         </div>
       </div>
-      <button class="go" :class="{ stop: selBusy }" :disabled="!sel || (selBusy && !selRunning)" :title="selBusy ? 'Stop' : 'Start'" @click="toggle">{{ selBusy ? "⏹" : "▶" }}</button>
+      <button class="go" :class="{ stop: selBusy }" :disabled="!sel || (selBusy && !selRunning)" :title="selBusy ? 'Stop' : 'Start'" @click="toggle">{{ selBusy ? "⏹" : "▶" }}<template v-if="app.settings.dock === 1"> {{ selBusy ? "Stop" : "Play" }}</template></button>
       <span class="sep" />
       <router-link v-for="d in items" :key="d.name" :to="d.to" class="dbtn" :class="{ on: active(d.name) }"><span>{{ d.icon }}</span><b>{{ d.label }}</b></router-link>
     </nav>
@@ -137,7 +137,7 @@ async function toggle() {
 .menu { position: absolute; left: 0; bottom: 54px; width: 260px; max-height: 320px; overflow: auto; display: grid; gap: 4px; z-index: 9; background: var(--modal); }
 .opt { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px; }
 .opt:hover { background: var(--card-hover); }
-.go { width: 54px; height: 46px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 24px; }
+.go { min-width: 54px; padding: 0 14px; white-space: nowrap; height: 46px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 20px; }
 .go.stop { background: var(--danger); color: #fff; }
 .go:disabled { opacity: .45; }
 .sep { width: 1px; height: 28px; background: rgba(255, 255, 255, .2); }
