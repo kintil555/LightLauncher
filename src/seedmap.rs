@@ -331,6 +331,8 @@ pub struct SeedMap {
     goto_z: String,
     pick_inst: Option<String>,
     worlds: Vec<WorldInfo>,
+    /// Seed / version currently loaded in the embedded WKD 3D map (applied on Load, not on every keystroke).
+    wkd: Option<(Option<i64>, String)>,
 }
 
 impl Default for SeedMap {
@@ -357,6 +359,7 @@ impl Default for SeedMap {
             goto_z: String::new(),
             pick_inst: None,
             worlds: Vec::new(),
+            wkd: None,
         }
     }
 }
@@ -375,6 +378,7 @@ impl SeedMap {
         self.version = w.version.clone().unwrap_or_else(|| instance_version.to_string());
         self.marker = w.player;
         self.source = w.name.clone();
+        self.wkd = None;
         match w.player {
             Some((p, d)) => {
                 self.dim = d;
@@ -427,15 +431,37 @@ impl SeedMap {
     pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, instances: &[store::Instance], versions: &[String]) {
         *self.pool.ctx.lock().unwrap() = Some(ctx.clone());
         self.frame += 1;
+        if crate::player::inline_supported() {
+            self.ui_wkd(ui, ctx, instances, versions);
+            return;
+        }
         self.apply_done(ctx);
-        self.controls(ui, instances, versions);
+        self.controls(ui, instances, versions, true);
         ui.add_space(10.0);
         let h = (ui.available_height() - 96.0).max(260.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
         self.map(ui, ctx, rect, &resp);
     }
 
-    fn controls(&mut self, ui: &mut Ui, instances: &[store::Instance], versions: &[String]) {
+    /// Windows: the WKD 3D World Explorer in the single shared WebView2 (no native tile / terrain work at all).
+    fn ui_wkd(&mut self, ui: &mut Ui, ctx: &egui::Context, instances: &[store::Instance], versions: &[String]) {
+        if self.controls(ui, instances, versions, false) || self.wkd.is_none() {
+            let seed = if self.seed_text.trim().is_empty() { None } else { Some(seedgen::seed_from_text(&self.seed_text)) };
+            self.wkd = Some((seed, self.version.clone()));
+        }
+        ui.add_space(10.0);
+        let h = (ui.available_height() - 12.0).max(260.0);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::BLACK);
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Loading 3D map…", FontId::proportional(14.0), MUTED);
+        if let Some((seed, ver)) = &self.wkd {
+            crate::player::map_show(ui, ctx, rect, crate::player::wkd_url(*seed, ver));
+        }
+    }
+
+    /// Returns true when the seed / version should be (re)applied to the embedded map.
+    fn controls(&mut self, ui: &mut Ui, instances: &[store::Instance], versions: &[String], native: bool) -> bool {
+        let mut apply = false;
         ui.horizontal(|ui| {
             ui.heading("Seed Map");
             if !self.source.is_empty() {
@@ -447,10 +473,20 @@ impl SeedMap {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
             ui.label("Seed");
-            if ui.add(egui::TextEdit::singleline(&mut self.seed_text).hint_text("number or text").desired_width(190.0)).changed() {
+            let seed_resp = ui.add(egui::TextEdit::singleline(&mut self.seed_text).hint_text("number or text").desired_width(190.0));
+            if seed_resp.changed() {
                 self.source.clear();
                 self.marker = None;
             }
+            if !native {
+                if seed_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    apply = true;
+                }
+                if theme::button(ui, "Load", theme::BtnKind::Soft, true, vec2(0.0, 26.0), 13.0).clicked() {
+                    apply = true;
+                }
+            }
+            let ver_before = self.version.clone();
             let shown = if self.version.is_empty() { "Latest".to_string() } else { self.version.clone() };
             egui::ComboBox::from_id_salt("seedmap_version").selected_text(shown).height(320.0).show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.version, String::new(), "Latest");
@@ -458,12 +494,17 @@ impl SeedMap {
                     ui.selectable_value(&mut self.version, v.clone(), v.as_str());
                 }
             });
-            for d in [seedgen::OVERWORLD, seedgen::NETHER, seedgen::END] {
-                if ui.selectable_label(self.dim == d, dim_label(d)).clicked() {
-                    self.dim = d;
-                }
+            if !native && self.version != ver_before {
+                apply = true;
             }
-            ui.separator();
+            if native {
+                for d in [seedgen::OVERWORLD, seedgen::NETHER, seedgen::END] {
+                    if ui.selectable_label(self.dim == d, dim_label(d)).clicked() {
+                        self.dim = d;
+                    }
+                }
+                ui.separator();
+            }
             let inst_name = self
                 .pick_inst
                 .as_ref()
@@ -492,13 +533,19 @@ impl SeedMap {
                     }
                 });
             }
-            ui.separator();
-            ui.checkbox(&mut self.show_structs, "Structures");
+            if native {
+                ui.separator();
+                ui.checkbox(&mut self.show_structs, "Structures");
+            }
         });
         if let Some(i) = load {
             let w = self.worlds[i].clone();
             let iv = self.pick_inst.as_ref().and_then(|id| instances.iter().find(|x| &x.id == id)).map(|x| x.version.clone()).unwrap_or_default();
             self.open_world(&w, &iv);
+            apply = true;
+        }
+        if !native {
+            return apply;
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -533,6 +580,7 @@ impl SeedMap {
                 if self.zoom >= ZOOM_3D { ", right-drag to rotate" } else { ", zoom in for 3D" }
             )));
         });
+        apply
     }
 
     fn map(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, resp: &egui::Response) {

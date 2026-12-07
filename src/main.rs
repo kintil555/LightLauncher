@@ -2721,6 +2721,10 @@ impl eframe::App for App {
         self.skins.dialog(ctx, &self.account);
         self.downloads_popup(ctx);
         updater::window(ctx, &self.update, &mut self.update_dismissed);
+        // leaving the Seed Map page frees the embedded WKD map's WebView right away
+        if self.view != View::SeedMap && player::inline_active().as_deref() == Some(player::MAP_KEY) {
+            player::inline_stop();
+        }
         // inline video player follows its card (or hides) after the whole UI is laid out
         player::sync(frame, ctx);
         if self.view != self.last_view {
