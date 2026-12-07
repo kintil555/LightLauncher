@@ -298,10 +298,7 @@ mod win {
                 None => {
                     let drawn = seen.as_deref() == Some(key.as_str());
                     if inl.visible {
-                        // scrolled partly out / covered: just hide, playback continues; page changed: pause too
-                        if !drawn {
-                            let _ = inl.view.evaluate_script("window.lbCmd&&lbCmd('pauseVideo');var m=document.querySelector('video');if(m)m.pause();");
-                        }
+                        // scrolled partly out / covered: just hide, playback is never auto-paused (the user pauses in the player)
                         let _ = inl.view.set_visible(false);
                         inl.visible = false;
                     }
