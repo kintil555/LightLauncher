@@ -1,4 +1,5 @@
 //! UI-free backend shared by the egui app and the Tauri app (see MIGRATION.md).
+pub mod appdata;
 pub mod auth;
 pub mod config;
 pub mod content;
@@ -17,6 +18,8 @@ pub mod notify;
 pub mod runtime;
 pub mod seedgen;
 pub mod settings;
+pub mod skins;
 pub mod store;
+pub mod updater;
 
 pub use notify::Notify;
