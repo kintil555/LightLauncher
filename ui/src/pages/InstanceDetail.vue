@@ -2,46 +2,54 @@
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  contentDelete, contentToggle, instanceContent, instanceLogs, listInstances, onProgress,
-  openInstanceFolder, play, runningInstances, stop, type Folder, type Instance,
+  addContent, contentDelete, contentMeta, contentToggle, instanceContent, instanceInfo, instanceLogs, instanceWorlds, listInstances, onProgress,
+  openInstanceFolder, pickFiles, resolveInstalled, play, runningInstances, stop, type ContentMeta, type Folder, type InstInfo, type Instance, type World,
 } from "../api";
 import Icon from "../components/Icon.vue";
 import InstanceSettings from "../components/InstanceSettings.vue";
+import Modal from "../components/Modal.vue";
 import PackPick from "../components/PackPick.vue";
-import { loaderLabel } from "../lib/format";
+import { fmtBytes, loaderLabel, tileColor } from "../lib/format";
 
 const route = useRoute();
 const router = useRouter();
 const id = computed(() => String(route.params.id));
 const inst = ref<Instance | null>(null);
+const info = ref<InstInfo | null>(null);
 const state = ref<boolean | undefined>(undefined); // undefined = idle, false = preparing, true = running
 const error = ref("");
 const packOpen = ref(false);
 const setOpen = ref(false);
 
-type TabId = Folder | "logs";
-const tabs: [TabId, string][] = [
-  ["mods", "Mods"], ["resourcepacks", "Resource packs"], ["shaderpacks", "Shaders"],
-  ["datapacks", "Datapacks"], ["saves", "Worlds"], ["logs", "Logs"],
-];
-const tab = ref<TabId>("mods");
-const items = ref<string[]>([]);
+type Tab = "content" | "files" | "worlds" | "logs";
+const TABS: [Tab, string][] = [["content", "Content"], ["files", "Files"], ["worlds", "Worlds"], ["logs", "Logs"]];
+const KINDS: [Folder, string, string][] = [["mods", "Mods", "mod"], ["resourcepacks", "Resource packs", "resourcepack"], ["shaderpacks", "Shaders", "shader"]];
+const tab = ref<Tab>("content");
+const sub = ref(0);
+const rows = ref<ContentMeta[]>([]);
+const worlds = ref<World[]>([]);
 const logs = ref<string[]>([]);
+const kindLabel = (k: string) => ({ release: "Release", snapshot: "Snapshot", old_beta: "Beta", old_alpha: "Alpha" } as Record<string, string>)[k] ?? k;
+const folder = computed(() => KINDS[sub.value][0]);
 
 async function refresh() {
   try {
-    const cur = (await listInstances()).find((i) => i.id === id.value) ?? null;
-    inst.value = cur;
+    inst.value = (await listInstances()).find((i) => i.id === id.value) ?? null;
+    info.value = await instanceInfo(id.value);
     const run = await runningInstances();
     state.value = id.value in run ? run[id.value] : undefined;
     if (tab.value === "logs") logs.value = await instanceLogs(id.value);
-    else items.value = await instanceContent(id.value, tab.value);
+    else if (tab.value === "worlds") worlds.value = await instanceWorlds(id.value);
+    else if (tab.value === "content") {
+      const names = (await instanceContent(id.value, folder.value)).filter((n) => !n.startsWith("."));
+      rows.value = await contentMeta(id.value, folder.value, names);
+    }
   } catch (e) {
     error.value = String(e);
   }
 }
 onProgress(() => void refresh());
-watch([tab, id], () => void refresh());
+watch([tab, sub, id], () => void refresh(), { immediate: true });
 
 async function run(f: () => Promise<unknown>) {
   error.value = "";
@@ -52,37 +60,85 @@ async function run(f: () => Promise<unknown>) {
     error.value = String(e);
   }
 }
+async function addFiles() {
+  const files = await pickFiles("Content", folder.value === "mods" ? ["jar"] : ["zip"]);
+  if (files.length) await run(() => addContent(id.value, folder.value, files));
+}
+const browse = () => router.push({ name: "discover", query: { inst: id.value, type: KINDS[sub.value][2] } });
+const detail = ref<{ title: string; desc: string } | null>(null);
+async function details(r: ContentMeta) {
+  error.value = "";
+  try {
+    const x = await resolveInstalled(id.value, folder.value, r.file);
+    if (x.project) router.push({ name: "project", params: { id: x.project }, query: { title: x.title, ptype: KINDS[sub.value][2] } });
+    else detail.value = { title: x.title || r.file, desc: x.desc || "No description available (file not found on Modrinth)." };
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+const openMap = (w: World) => router.push({ name: "seedmap", query: { inst: id.value, world: w.name } });
 const afterDup = (nid: string) => { setOpen.value = false; router.push(`/instances/${nid}`); };
 const afterDel = () => { setOpen.value = false; router.replace("/instances"); };
 const disabled = (n: string) => n.endsWith(".disabled");
-const toggleable = computed(() => tab.value === "mods" || tab.value === "resourcepacks" || tab.value === "shaderpacks");
+const pos = (p: [number, number, number]) => p.map((v) => Math.round(v)).join(", ");
+const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "", w.player ? `Last at ${pos(w.player[0])}` : ""].filter(Boolean).join("  •  ");
 </script>
 
 <template>
-  <div v-if="inst">
+  <div v-if="inst" class="stack">
     <div class="row head">
-      <h2>{{ inst.name }}</h2>
-      <span class="muted">{{ loaderLabel(inst.loader) }} {{ inst.version }} {{ inst.loader_version }}</span>
-      <span style="flex: 1" />
-      <button v-if="state === undefined" class="btn accent" @click="run(() => play(id))"><Icon n="play" :size="15" />Play</button>
-      <button v-else class="btn danger" :disabled="state === false" @click="run(() => stop(id))"><Icon v-if="state" n="stop" :size="15" />{{ state ? "Stop" : "Preparing…" }}</button>
-      <button v-if="inst.modpack_id" class="btn" :disabled="state !== undefined" @click="packOpen = true">Update modpack</button>
-      <button class="btn" @click="openInstanceFolder(id)"><Icon n="folder" :size="16" />Open folder</button>
-      <button class="btn" @click="setOpen = true"><Icon n="gear" :size="16" />Settings</button>
+      <div class="tile" :style="{ background: `linear-gradient(135deg, ${tileColor(inst.name)}, color-mix(in srgb, ${tileColor(inst.name)} 72%, #000))` }">{{ (inst.name[0] ?? "?").toUpperCase() }}</div>
+      <div class="grow">
+        <h2>{{ inst.name }}</h2>
+        <div class="muted">{{ kindLabel(inst.kind) }} {{ inst.version }}  •  {{ info?.jar_ready ? "jar ready" : "jar not downloaded" }}  •  {{ inst.max_ram }} MB</div>
+        <div v-if="inst.loader !== 'vanilla'" class="muted">{{ loaderLabel(inst.loader) }} {{ inst.loader_version }}  •  {{ info?.loader_installed ? "installed" : "not installed" }}</div>
+      </div>
+      <button class="btn big sq" title="Instance settings" @click="setOpen = true"><Icon n="gear" :size="20" /></button>
+      <button v-if="state === undefined" class="btn accent big" @click="run(() => play(id))"><Icon n="play" :size="17" />Play</button>
+      <button v-else class="btn danger big" :disabled="state === false" @click="run(() => stop(id))"><Icon v-if="state" n="stop" :size="17" />{{ state ? "Stop" : "Preparing…" }}</button>
     </div>
     <p v-if="error" class="err">{{ error }}</p>
-    <div class="tabs-row"><button v-for="t in tabs" :key="t[0]" class="chip" :class="{ on: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button></div>
+    <hr />
+    <div class="tabs-row"><button v-for="t in TABS" :key="t[0]" class="chip" :class="{ on: tab === t[0] }" @click="tab = t[0]">{{ t[1] }}</button></div>
 
-    <pre v-if="tab === 'logs'" class="card logs">{{ logs.join("\n") || "No output yet." }}</pre>
-
-    <div v-else class="card">
-      <p v-if="!items.length" class="muted">Empty. Add content from Discover.</p>
-      <div v-for="n in items" :key="n" class="row file">
-        <span class="grow" :class="{ off: disabled(n) }">{{ n }}</span>
-        <button v-if="toggleable" class="btn" @click="run(() => contentToggle(id, tab as Folder, n))">{{ disabled(n) ? "Enable" : "Disable" }}</button>
-        <button v-if="tab !== 'saves'" class="btn" @click="run(() => contentDelete(id, tab as Folder, n))">Remove</button>
+    <template v-if="tab === 'content'">
+      <div class="tabs-row"><button v-for="(k, i) in KINDS" :key="k[0]" class="chip" :class="{ on: sub === i }" @click="sub = i">{{ k[1] }}</button></div>
+      <div class="row bar">
+        <button class="btn accent" @click="addFiles"><Icon n="plus" :size="16" />Add file</button>
+        <button class="btn" @click="browse">Browse content</button>
+        <button v-if="inst.modpack_id" class="btn" :disabled="state !== undefined" @click="packOpen = true">Update modpack</button>
+        <span class="muted">{{ rows.length }} items</span>
       </div>
+      <div v-if="!rows.length" class="card muted">Nothing installed here. Add files or browse content.</div>
+      <div v-for="r in rows" :key="r.file" class="card crow">
+        <div class="ic"><img v-if="r.icon" :src="r.icon" alt="" /><span v-else>{{ (r.name[0] ?? "?").toUpperCase() }}</span></div>
+        <div class="txt" :class="{ off: disabled(r.file) }">
+          <div class="t" title="View details" @click="details(r)">{{ r.name }}</div>
+          <div class="muted s">{{ r.desc || r.file }}</div>
+        </div>
+        <button class="btn sm" :title="disabled(r.file) ? 'Enable' : 'Disable'" @click="run(() => contentToggle(id, folder, r.file))">{{ disabled(r.file) ? "Enable" : "Disable" }}</button>
+        <button class="btn" style="width: 78px" @click="details(r)">Details</button>
+        <button class="btn dsoft" style="width: 34px; padding: 0" title="Remove" @click="run(() => contentDelete(id, folder, r.file))"><Icon n="close" :size="15" /></button>
+      </div>
+    </template>
+
+    <div v-else-if="tab === 'files'" class="card stack">
+      <code class="muted">{{ info?.dir }}</code>
+      <div>Client jar {{ inst.version }}: {{ info?.jar_size != null ? fmtBytes(info.jar_size) : "missing" }}</div>
+      <button class="btn" style="justify-self: start" @click="openInstanceFolder(id)"><Icon n="folder" :size="16" />Open instance folder</button>
     </div>
+
+    <template v-else-if="tab === 'worlds'">
+      <div v-if="!worlds.length" class="card muted">No worlds yet.</div>
+      <div v-for="w in worlds" :key="w.name" class="card row">
+        <div class="grow"><div>{{ w.name }}</div><div class="muted s">{{ worldSub(w) }}</div></div>
+        <button v-if="w.seed" class="btn" @click="openMap(w)"><Icon n="map" :size="16" />Open in Seed Map</button>
+      </div>
+    </template>
+
+    <div v-else class="card"><pre class="logs">{{ logs.join("\n") || "No logs yet." }}</pre></div>
+
+    <Modal v-if="detail" :title="detail.title" @close="detail = null"><p class="muted">{{ detail.desc }}</p></Modal>
     <InstanceSettings v-if="setOpen" :inst="inst" :running="state !== undefined" @close="setOpen = false; refresh()" @duplicated="afterDup" @deleted="afterDel" />
     <PackPick v-if="packOpen" :project="inst.modpack_id" :update="id" @close="packOpen = false" />
   </div>
@@ -90,12 +146,19 @@ const toggleable = computed(() => tab.value === "mods" || tab.value === "resourc
 </template>
 
 <style scoped>
-.head h2 { margin: 0; }
-.head { flex-wrap: wrap; }
-.logs { max-height: 60vh; overflow: auto; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; margin: 0; }
-.form { max-width: 620px; }
-.num { width: 90px; }
-.file { padding: 4px 0; }
-.off { opacity: .5; text-decoration: line-through; }
-textarea.inp { resize: vertical; }
+.head { gap: 14px; }
+h2 { margin: 0; }
+.tile { width: 60px; height: 60px; border-radius: 12px; display: grid; place-items: center; font-size: 30px; color: var(--on-accent); flex: none; }
+.big { height: 46px; min-width: 140px; font-size: 18px; border-radius: 14px; }
+.big.sq { min-width: 46px; width: 46px; padding: 0; }
+hr { width: 100%; border: 0; border-top: 1px solid var(--card-hover); margin: 4px 0; }
+.bar { gap: 8px; }
+.crow { display: flex; align-items: center; gap: 12px; padding: 12px; }
+.ic { width: 44px; height: 44px; border-radius: 10px; background: var(--card-hover); display: grid; place-items: center; overflow: hidden; flex: none; }
+.ic img { width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+.txt { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.t { font-size: 15px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.off { opacity: .5; }
+.logs { max-height: 360px; overflow: auto; margin: 0; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; color: var(--muted); }
 </style>

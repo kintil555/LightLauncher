@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { gameVersions, instanceWorlds, mapHide, mapShow, type World } from "../api";
 import { app } from "../app";
 
 // WKD World Explorer in a native child webview (an iframe cannot fill the site's seed form).
 // The seed / version travel in the URL fragment; an init script inside the page reads them.
+const route = useRoute();
 const area = ref<HTMLDivElement>();
 const seed = ref("");
 const version = ref("");
@@ -69,6 +71,13 @@ onMounted(async () => {
     ro.observe(area.value);
   }
   window.addEventListener("resize", place);
+  if (route.query.inst) {
+    // "Open in Seed Map" from the instance Worlds tab
+    pickInst.value = String(route.query.inst);
+    await pickInstance();
+    const wi = worlds.value.findIndex((w) => w.name === route.query.world);
+    if (wi >= 0) pickWorld(wi);
+  }
   load();
 });
 onUnmounted(() => {

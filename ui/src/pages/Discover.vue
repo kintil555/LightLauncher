@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Icon from "../components/Icon.vue";
 import { computed, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { curseforgeAvailable, importModpack, installContent, pickFile, searchProjects, type Hit } from "../api";
 import { app } from "../app";
 import InstallPick from "../components/InstallPick.vue";
@@ -10,6 +10,7 @@ import { fmtNum, loaderLabel } from "../lib/format";
 
 const PER_PAGE = 10;
 const router = useRouter();
+const route = useRoute();
 const types: [string, string][] = [["mod", "Mods"], ["resourcepack", "Resource packs"], ["shader", "Shaders"], ["modpack", "Modpacks"]];
 const ptype = ref("mod");
 const q = ref("");
@@ -22,6 +23,9 @@ const target = ref(""); // instance id, "" = any
 const cf = ref(true);
 const pick = ref<Hit | null>(null);
 const packPick = ref<string | null>(null);
+// "Browse content" on an instance page opens Discover for that instance and content type
+if (route.query.inst) target.value = String(route.query.inst);
+if (route.query.type) ptype.value = String(route.query.type);
 
 const inst = computed(() => app.instances.find((i) => i.id === target.value));
 const pages = computed(() => Math.max(1, Math.ceil(hits.value.length / PER_PAGE)));

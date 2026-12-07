@@ -1,7 +1,7 @@
 //! Tauri shell. Every command is a thin wrapper over `lightlauncher-core`; blocking work runs on
 //! Tauri's async runtime threads (`async` commands + `spawn_blocking`) so the UI never freezes.
 //! Long jobs (downloads, launch) run on core threads and report through the `progress` event.
-use lightlauncher_core::{nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, runtime, settings, skins, store, updater, Notify};
+use lightlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, runtime, settings, skins, store, updater, Notify};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -587,6 +587,114 @@ fn read_file_b64(path: String) -> Result<String, String> {
     std::fs::read(&path).map(|b| base64::engine::general_purpose::STANDARD.encode(b)).map_err(|e| e.to_string())
 }
 
+
+// ---------- Instance page (egui parity) ----------
+
+#[derive(Serialize)]
+struct InstInfo {
+    dir: String,
+    jar_ready: bool,
+    jar_size: Option<u64>,
+    loader_installed: bool,
+}
+
+/// Header / Files tab data: folder, client jar state, loader install state.
+#[tauri::command]
+fn instance_info(id: String) -> Option<InstInfo> {
+    let inst = store::load().into_iter().find(|i| i.id == id)?;
+    let jar = store::jar_path(&inst.version);
+    Some(InstInfo {
+        dir: store::instance_dir(&id).display().to_string(),
+        jar_ready: jar.exists(),
+        jar_size: std::fs::metadata(&jar).ok().map(|m| m.len()),
+        loader_installed: inst.loader == "vanilla" || loader::installed(&inst.loader, &inst.version, &inst.loader_version).is_some(),
+    })
+}
+
+#[derive(Serialize)]
+struct ContentMeta {
+    file: String,
+    name: String,
+    desc: String,
+    icon: Option<String>,
+}
+
+/// Name, description and icon (data URL) read from the jar / pack of each file, for the content rows.
+#[tauri::command]
+async fn content_meta(id: String, folder: String, names: Vec<String>) -> Result<Vec<ContentMeta>, String> {
+    blocking(move || {
+        use base64::Engine;
+        names
+            .into_iter()
+            .map(|n| {
+                let p = content_path(&id, &folder, &n)?;
+                let m = jarmeta::read(&p, &folder);
+                let icon = jarmeta::icon_bytes(&p, &folder)
+                    .ok()
+                    .map(|b| format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(b)));
+                Ok(ContentMeta { file: n, name: m.name, desc: m.desc, icon })
+            })
+            .collect()
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct Resolved {
+    project: Option<String>,
+    title: String,
+    desc: String,
+}
+
+/// Details for a file already in an instance: found on Modrinth by SHA-1, else what the file itself says.
+#[tauri::command]
+async fn resolve_installed(id: String, folder: String, name: String) -> Result<Resolved, String> {
+    blocking(move || {
+        let p = content_path(&id, &folder, &name)?;
+        let meta = jarmeta::read(&p, &folder);
+        Ok(match modrinth::sha1_of(&p).and_then(|h| modrinth::hit_by_hash(&h)) {
+            Ok(h) => Resolved { project: Some(h.id), title: h.title, desc: meta.desc },
+            Err(_) => Resolved { project: None, title: meta.name, desc: meta.desc },
+        })
+    })
+    .await
+}
+
+/// "+ Add file": copies the picked files into the instance's content folder.
+#[tauri::command]
+fn add_content(id: String, folder: String, paths: Vec<String>) -> Result<usize, String> {
+    if !["mods", "resourcepacks", "shaderpacks", "datapacks"].contains(&folder.as_str()) {
+        return Err("Invalid folder".into());
+    }
+    let dir = store::instance_dir(&id).join(&folder);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut n = 0;
+    for p in paths {
+        let p = std::path::PathBuf::from(p);
+        if let Some(name) = p.file_name() {
+            if std::fs::copy(&p, dir.join(name)).is_ok() {
+                n += 1;
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// Multi-select file picker.
+#[tauri::command]
+async fn pick_files(name: String, exts: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut d = rfd::FileDialog::new();
+        if !exts.is_empty() {
+            let e: Vec<&str> = exts.iter().map(String::as_str).collect();
+            d = d.add_filter(&name, &e);
+        }
+        d.pick_files().unwrap_or_default().into_iter().map(|p| p.to_string_lossy().to_string()).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 // ---------- Seed map (embedded WKD World Explorer) ----------
 
 #[derive(Serialize)]
@@ -768,6 +876,11 @@ pub fn run() {
             content_delete,
             read_file_b64,
             instance_worlds,
+            instance_info,
+            content_meta,
+            resolve_installed,
+            add_content,
+            pick_files,
             map_show,
             map_hide,
             get_settings,

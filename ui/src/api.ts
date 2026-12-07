@@ -158,3 +158,11 @@ export interface World { name: string; seed: string | null; version: string | nu
 export const instanceWorlds = (id: string) => invoke<World[]>("instance_worlds", { id });
 export const mapShow = (url: string, x: number, y: number, w: number, h: number) => invoke<void>("map_show", { url, x, y, w, h });
 export const mapHide = () => invoke<void>("map_hide");
+
+export interface InstInfo { dir: string; jar_ready: boolean; jar_size: number | null; loader_installed: boolean }
+export interface ContentMeta { file: string; name: string; desc: string; icon: string | null }
+export const instanceInfo = (id: string) => invoke<InstInfo | null>("instance_info", { id });
+export const contentMeta = (id: string, folder: string, names: string[]) => invoke<ContentMeta[]>("content_meta", { id, folder, names });
+export const addContent = (id: string, folder: string, paths: string[]) => invoke<number>("add_content", { id, folder, paths });
+export const pickFiles = (name: string, exts: string[]) => invoke<string[]>("pick_files", { name, exts });
+export const resolveInstalled = (id: string, folder: string, name: string) => invoke<{ project: string | null; title: string; desc: string }>("resolve_installed", { id, folder, name });
