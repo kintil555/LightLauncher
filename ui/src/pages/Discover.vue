@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "../components/Icon.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { curseforgeAvailable, importModpack, installContent, pickFile, searchProjects, type Hit } from "../api";
@@ -77,7 +78,7 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
 <template>
   <div>
     <div class="row head"><h2 class="grow">Discover</h2></div>
-    <p v-if="inst" class="ok">Installing into {{ inst.name }} • {{ loaderLabel(inst.loader) }} {{ inst.version }} <button class="btn" @click="target = ''">✖ Any instance</button></p>
+    <p v-if="inst" class="ok">Installing into {{ inst.name }} • {{ loaderLabel(inst.loader) }} {{ inst.version }} <button class="btn" @click="target = ''"><Icon n="close" :size="14" />Any instance</button></p>
     <div class="tabs-row">
       <button v-for="t in types" :key="t[0]" class="chip" :class="{ on: ptype === t[0] }" @click="ptype = t[0]">{{ t[1] }}</button>
       <span class="grow" />
@@ -89,7 +90,7 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
     <form class="row bar-row" @submit.prevent="run">
       <input v-model="q" class="inp grow" :placeholder="ptype === 'modpack' ? 'Search modpacks' : 'Search Modrinth & CurseForge'" />
       <button class="btn accent" type="submit" :disabled="busy">Search</button>
-      <button v-if="ptype === 'modpack'" class="btn" type="button" @click="importFile">📥 Import .mrpack / CurseForge .zip</button>
+      <button v-if="ptype === 'modpack'" class="btn" type="button" @click="importFile"><Icon n="download" :size="16" />Import .mrpack / CurseForge .zip</button>
     </form>
     <p v-if="!cf" class="muted small">CurseForge is off (no API key configured); showing Modrinth only.</p>
     <p v-if="error" class="err">{{ error }}</p>
@@ -104,10 +105,10 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
         <img v-if="h.icon" :src="h.icon" width="56" height="56" loading="lazy" alt="" />
         <div v-else class="ph" />
         <div class="grow">
-          <strong class="link" @click="open(h)">{{ h.title }}</strong> <span class="muted">by {{ h.author }} · ⬇ {{ fmtNum(h.downloads) }}</span>
+          <strong class="link" @click="open(h)">{{ h.title }}</strong> <span class="muted">by {{ h.author }} · <Icon n="download" :size="12" /> {{ fmtNum(h.downloads) }}</span>
           <div class="muted">{{ h.desc }}</div>
         </div>
-        <button class="btn accent" @click="install(h)">⬇ Install</button>
+        <button class="btn accent" @click="install(h)"><Icon n="download" :size="16" />Install</button>
       </article>
     </div>
     <InstallPick v-if="pick" :project="pick.id" :title="pick.title" :ptype="pick.ptype || ptype" @close="pick = null" @done="(m: string) => (note = m)" />

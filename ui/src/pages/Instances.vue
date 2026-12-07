@@ -3,7 +3,8 @@ import { ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { lastWorld } from "../api";
 import { app } from "../app";
-import { ellipsize, loaderIcon, loaderLabel, tileColor } from "../lib/format";
+import Icon from "../components/Icon.vue";
+import { ellipsize, loaderLabel, tileColor } from "../lib/format";
 
 const router = useRouter();
 const worlds = ref<Record<string, { name: string; icon: string | null } | null>>({});
@@ -22,10 +23,10 @@ const sub = (i: { loader: string; kind: string; version: string }) => `${i.loade
       <article v-for="i in app.instances" :key="i.id" class="tile" :style="{ '--t': tileColor(i.name) }" @click="router.push(`/instances/${i.id}`)">
         <div class="thumb">
           <img v-if="worlds[i.id]?.icon" :src="worlds[i.id]!.icon!" width="64" height="64" alt="" />
-          <span v-else class="muted">{{ worlds[i.id] ? worlds[i.id]!.name : "🗺  No world played yet" }}</span>
+          <span v-else class="muted nw"><Icon n="map" :size="15" /> {{ worlds[i.id] ? worlds[i.id]!.name : "No world played yet" }}</span>
         </div>
         <div class="row info">
-          <img :src="loaderIcon(i.loader)" width="64" height="64" alt="" />
+          <div class="lt" :style="{ background: `linear-gradient(135deg, ${tileColor(i.name)}, color-mix(in srgb, ${tileColor(i.name)} 72%, #000))` }">{{ (i.name[0] ?? "?").toUpperCase() }}</div>
           <div class="grow"><div class="nm">{{ ellipsize(i.name, 13) }}</div><div class="muted">{{ sub(i) }}</div></div>
           <span v-if="i.id in app.busy" class="ok">{{ app.busy[i.id] ? "Running" : "Preparing…" }}</span>
         </div>
@@ -42,5 +43,7 @@ h2 { margin: 0; }
 .thumb { height: 118px; display: grid; place-items: center; background: rgba(0, 0, 0, .16); border-bottom: 1px solid var(--card-hover); font-size: 12.5px; }
 .thumb img { border-radius: 8px; image-rendering: pixelated; }
 .info { padding: 20px; gap: 16px; height: 104px; }
+.lt { width: 64px; height: 64px; border-radius: 13px; display: grid; place-items: center; color: var(--on-accent); font-size: 32px; flex: none; }
+.nw { display: flex; gap: 6px; align-items: center; }
 .nm { font-size: 18px; }
 </style>

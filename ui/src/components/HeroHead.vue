@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "./Icon.vue";
 import { onMounted, onUnmounted, ref, watch } from "vue";
 
 const props = defineProps<{ src: string | null; size: number }>();
@@ -65,7 +66,7 @@ watch(() => props.src, draw);
       <canvas v-for="f in FACES" :key="f.key" :ref="(el) => (canvases[f.key] = el as HTMLCanvasElement)" width="8" height="8" class="face" :style="{ transform: f.css }" />
     </div>
     <div v-else class="empty" :style="{ fontSize: size * 0.27 + 'px' }">?</div>
-    <span v-if="hover" class="tee" :style="{ fontSize: size * 0.3 + 'px' }">👕</span>
+    <span v-if="hover" class="tee"><Icon n="shirt" :size="size * 0.3" /></span>
   </div>
 </template>
 

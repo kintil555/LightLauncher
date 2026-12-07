@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "./Icon.vue";
 defineProps<{ title: string; width?: number }>();
 const emit = defineEmits<{ close: [] }>();
 </script>
@@ -7,7 +8,7 @@ const emit = defineEmits<{ close: [] }>();
   <Teleport to="body">
     <div class="veil" @mousedown.self="emit('close')">
       <section class="modal" :style="{ width: (width ?? 460) + 'px' }">
-        <header class="row"><h3>{{ title }}</h3><span style="flex: 1" /><button class="btn" @click="emit('close')">✕</button></header>
+        <header class="row"><h3>{{ title }}</h3><span style="flex: 1" /><button class="btn" @click="emit('close')"><Icon n="close" :size="16" /></button></header>
         <slot />
       </section>
     </div>

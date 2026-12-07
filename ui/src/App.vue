@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { play, stop, onProgress } from "./api";
 import { app, dockInstance, loadSettings, refreshApp, setDockInstance, setOverlay } from "./app";
+import Icon from "./components/Icon.vue";
 import AccountModal from "./components/AccountModal.vue";
 import Downloads from "./components/Downloads.vue";
 import NewInstance from "./components/NewInstance.vue";
@@ -36,12 +37,42 @@ const accountLabel = computed(() => (app.acc.account ? `Playing as ${app.acc.acc
 const sub = (i: { loader: string; version: string }) => `${loaderLabel(i.loader)} ${i.version}`;
 
 const items = [
-  { to: "/discover", name: "discover", label: "Discover", icon: "🔍" },
-  { to: "/", name: "home", label: "Home", icon: "🏠" },
-  { to: "/instances", name: "instances", label: "Instance", icon: "📦" },
-  { to: "/seedmap", name: "seedmap", label: "Seed Map", icon: "🗺" },
+  { to: "/discover", name: "discover", label: "Discover", icon: "search" },
+  { to: "/", name: "home", label: "Home", icon: "home" },
+  { to: "/instances", name: "instances", label: "Instance", icon: "cube" },
+  { to: "/seedmap", name: "seedmap", label: "Seed Map", icon: "map" },
 ];
 const active = (n: string) => (n === "instances" ? ["instances", "instance"].includes(String(route.name)) : n === "discover" ? ["discover", "project"].includes(String(route.name)) : route.name === n);
+
+// Sliding highlight behind the active dock button (egui dock_indicator): the edge it travels toward leads, the other trails.
+const itemsEl = ref<HTMLElement>();
+const pill = reactive({ l: 0, r: 0, on: false, tl: "0s", tr: "0s" });
+function place() {
+  const wrap = itemsEl.value;
+  const el = wrap?.querySelector<HTMLElement>(".dbtn.on");
+  if (!wrap || !el) {
+    pill.on = false;
+    return;
+  }
+  const l = el.offsetLeft, r = wrap.clientWidth - (el.offsetLeft + el.offsetWidth);
+  if (pill.on && l !== pill.l) {
+    const right = l > pill.l;
+    pill.tl = right ? ".34s" : ".1s";
+    pill.tr = right ? ".1s" : ".34s";
+  } else if (!pill.on) pill.tl = pill.tr = "0s";
+  pill.l = l;
+  pill.r = r;
+  pill.on = true;
+}
+let ro: ResizeObserver | undefined;
+onMounted(() => {
+  ro = new ResizeObserver(() => place());
+  if (itemsEl.value) ro.observe(itemsEl.value);
+  void nextTick(place);
+  void document.fonts?.ready.then(place);
+});
+onUnmounted(() => ro?.disconnect());
+watch(() => [route.name, app.settings.dock], () => void nextTick(place));
 
 async function toggle() {
   const i = sel.value;
@@ -62,8 +93,8 @@ async function toggle() {
     <header class="top glassy" data-tauri-drag-region>
       <img src="/logo.png" width="34" height="34" alt="" data-tauri-drag-region />
       <strong class="name" data-tauri-drag-region>LightLauncher</strong>
-      <button class="circ" :disabled="trail.list.length < 2" @click="nav.back()">‹</button>
-      <button class="circ" :disabled="!trail.fwd.length" @click="nav.forward()">›</button>
+      <button class="circ" :disabled="trail.list.length < 2" @click="nav.back()"><Icon n="back" :size="18" /></button>
+      <button class="circ" :disabled="!trail.fwd.length" @click="nav.forward()"><Icon n="fwd" :size="18" /></button>
       <nav class="crumbs" data-tauri-drag-region>
         <template v-for="(c, i) in crumbs" :key="i">
           <span v-if="i" class="muted">›</span>
@@ -74,10 +105,10 @@ async function toggle() {
       <span class="pill" :class="{ on: runningCount > 0 }"><i />{{ runningCount ? `${runningCount} running` : "No instances running" }}</span>
       <Downloads />
       <button class="btn" title="Microsoft account" @click="app.accountOpen = true">{{ accountLabel }}</button>
-      <button class="btn" title="App settings" @click="app.settingsOpen = true">⚙</button>
-      <button class="win" @click="win.minimize()">–</button>
-      <button class="win" @click="win.toggleMaximize()">▢</button>
-      <button class="win close" @click="win.close()">✕</button>
+      <button class="btn" style="width: 34px; padding: 0" title="App settings" @click="app.settingsOpen = true"><Icon n="gear" :size="17" /></button>
+      <button class="win" @click="win.minimize()"><Icon n="min" :size="16" /></button>
+      <button class="win" @click="win.toggleMaximize()"><Icon n="max" :size="14" /></button>
+      <button class="win close" @click="win.close()"><Icon n="close" :size="16" /></button>
     </header>
     <UpdateBanner />
     <p v-if="error" class="err pad">{{ error }}</p>
@@ -88,7 +119,7 @@ async function toggle() {
       <div class="sel" @click="menu = !menu">
         <img v-if="sel" :src="loaderIcon(sel.loader)" width="28" height="28" alt="" />
         <div class="grow"><div class="t">{{ sel ? ellipsize(sel.name, 20) : "No instance" }}</div><div class="muted s">{{ sel ? sub(sel) : "" }}</div></div>
-        <span>▾</span>
+        <Icon n="chev" :size="16" />
         <div v-if="menu" class="menu card" @mouseleave="menu = false">
           <div v-if="!app.instances.length" class="muted">No instances yet</div>
           <div v-for="i in app.instances" :key="i.id" class="opt" @click.stop="setDockInstance(i.id); menu = false">
@@ -97,9 +128,12 @@ async function toggle() {
           </div>
         </div>
       </div>
-      <button class="go" :class="{ stop: selBusy }" :disabled="!sel || (selBusy && !selRunning)" :title="selBusy ? 'Stop' : 'Start'" @click="toggle">{{ selBusy ? "⏹" : "▶" }}<template v-if="app.settings.dock === 1"> {{ selBusy ? "Stop" : "Play" }}</template></button>
+      <button class="go" :class="{ stop: selBusy }" :disabled="!sel || (selBusy && !selRunning)" :title="selBusy ? 'Stop' : 'Start'" @click="toggle"><Icon :n="selBusy ? 'stop' : 'play'" :size="18" /><template v-if="app.settings.dock === 1">{{ selBusy ? "Stop" : "Play" }}</template></button>
       <span class="sep" />
-      <router-link v-for="d in items" :key="d.name" :to="d.to" class="dbtn" :class="{ on: active(d.name) }"><span>{{ d.icon }}</span><b>{{ d.label }}</b></router-link>
+      <div ref="itemsEl" class="items">
+        <i class="hl" :style="{ left: pill.l + 'px', right: pill.r + 'px', opacity: pill.on ? 1 : 0, transition: `left ${pill.tl} cubic-bezier(.2,.8,.2,1), right ${pill.tr} cubic-bezier(.2,.8,.2,1), opacity .18s` }" />
+        <router-link v-for="d in items" :key="d.name" :to="d.to" class="dbtn" :class="{ on: active(d.name) }"><Icon :n="d.icon" :size="app.settings.dock === 1 ? 22 : 26" /><b>{{ d.label }}</b></router-link>
+      </div>
     </nav>
 
     <AccountModal v-if="app.accountOpen" @close="app.accountOpen = false" />
@@ -112,7 +146,8 @@ async function toggle() {
 .shell { display: grid; grid-template-rows: auto auto 1fr; height: 100%; }
 .top { display: flex; gap: 8px; align-items: center; height: 60px; padding: 0 12px 0 18px; background: var(--panel); position: relative; z-index: 5; }
 .name { font-size: 20px; margin-right: 8px; }
-.circ { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--card-hover); font-size: 20px; line-height: 1; }
+.circ { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--card-hover) 85%, #000), color-mix(in srgb, var(--card-hover) 70%, var(--card))); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); transition: filter .12s; }
+.circ:hover:not(:disabled) { filter: brightness(1.25); }
 .circ:disabled { opacity: .35; cursor: default; }
 .crumbs { display: flex; gap: 8px; font-size: 16px; white-space: nowrap; }
 .cur { color: var(--text); }
@@ -122,7 +157,7 @@ async function toggle() {
 .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .pill.on { color: var(--accent); }
 .pill.on i { background: var(--accent); }
-.win { width: 40px; height: 34px; border: 0; background: transparent; border-radius: 8px; }
+.win { width: 44px; height: 36px; display: grid; place-items: center; border: 0; background: transparent; border-radius: 8px; }
 .win:hover { background: var(--card-hover); }
 .win.close:hover { background: var(--danger); }
 .pad { padding: 0 16px; margin: 4px 0; }
@@ -137,13 +172,19 @@ async function toggle() {
 .menu { position: absolute; left: 0; bottom: 54px; width: 260px; max-height: 320px; overflow: auto; display: grid; gap: 4px; z-index: 9; background: var(--modal); }
 .opt { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 10px; }
 .opt:hover { background: var(--card-hover); }
-.go { min-width: 54px; padding: 0 14px; white-space: nowrap; height: 46px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 20px; }
-.go.stop { background: var(--danger); color: #fff; }
+.go { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 54px; padding: 0 16px; white-space: nowrap; height: 46px; border: 1px solid rgba(0,0,0,.27); border-radius: 14px; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.27), inset 0 0 0 2px rgba(255,255,255,.08), inset 0 1.5px 0 rgba(255,255,255,.22); color: var(--on-accent); font-size: 16px; font-weight: 600; transition: transform .12s, filter .12s; }
+.go:hover:not(:disabled) { transform: scale(1.05); filter: brightness(1.12); }
+.go.stop { background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 78%, #000), color-mix(in srgb, var(--danger) 58%, #fff)); color: #fff; }
 .go:disabled { opacity: .45; }
 .sep { width: 1px; height: 28px; background: rgba(255, 255, 255, .2); }
-.dbtn { display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 76px; padding: 6px 12px; border-radius: 12px; text-decoration: none; color: var(--text); font-size: 18px; transition: transform .12s, box-shadow .12s; }
-.dbtn b { font-size: 11px; font-weight: 500; }
-.dbtn:hover { transform: scale(1.06); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); }
-.dbtn.on { background: var(--accent); color: var(--on-accent); }
+.items { position: relative; display: flex; gap: 6px; }
+.hl { position: absolute; top: 4px; bottom: 4px; border-radius: 16px; pointer-events: none; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 0 1px rgba(255,255,255,.27), inset 0 0 0 2px rgba(255,255,255,.08), inset 0 1.5px 0 rgba(255,255,255,.22); }
+.dock.bar .hl { top: 1px; bottom: 1px; border-radius: 14px; }
+.dbtn { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 100px; height: 66px; padding: 4px 14px; border-radius: 16px; text-decoration: none; color: var(--text); border: 1px solid transparent; transition: transform .12s, color .22s, border-color .12s, background .12s, box-shadow .12s; }
+.dbtn b { font-size: 12px; font-weight: 500; }
+.dock.bar .dbtn { min-width: 100px; height: 52px; border-radius: 14px; }
+.dbtn:hover:not(.on) { transform: scale(1.1); background: linear-gradient(135deg, var(--card-hover), var(--card)); border-color: color-mix(in srgb, var(--accent) 60%, transparent); box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 35%, transparent); }
+.dock.bar .dbtn:hover:not(.on) { transform: none; background: rgba(255,255,255,.1); border-color: transparent; box-shadow: none; }
+.dbtn.on { color: var(--on-accent); }
 @media (max-width: 1000px) { .name { display: none; } }
 </style>

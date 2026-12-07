@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "../components/Icon.vue";
 import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { openUrl, projectInfo, projectVersionsAll, versionLabel, type ProjectInfo, type ProjVersion } from "../api";
@@ -45,7 +46,7 @@ const ptype = computed(() => String(route.query.ptype ?? "mod"));
           <button class="chip" :class="{ on: tab === 'gallery' }" @click="tab = 'gallery'">Gallery ({{ info.gallery.length }})</button>
           <button class="chip" :class="{ on: tab === 'versions' }" @click="tab = 'versions'">Versions ({{ versions?.length ?? "…" }})</button>
           <span class="grow" />
-          <button class="btn accent" @click="ptype === 'modpack' ? (packPick = true) : (pick = true)">⬇ Install</button>
+          <button class="btn accent" @click="ptype === 'modpack' ? (packPick = true) : (pick = true)"><Icon n="download" :size="16" />Install</button>
         </div>
         <p v-if="note" class="ok">{{ note }}</p>
         <div v-if="tab === 'desc'" class="card"><Description :source="info.body" /></div>

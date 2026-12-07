@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "../components/Icon.vue";
 import { SkinViewer, WalkingAnimation } from "skinview3d";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import {
@@ -159,7 +160,7 @@ async function removeDraft() {
     <Modal v-if="draft" :title="draft.editing ? 'Edit skin' : 'Adding a skin'" :width="460" @close="draft = null">
       <div class="row"><SkinHead :src="draft.preview" :size="96" /><div class="stack grow">
         <label>Name</label><input v-model="draft.name" class="inp" placeholder="My skin" />
-        <button class="btn" @click="chooseTexture">⬆ {{ draft.editing ? "Replace texture" : "Choose a texture" }}</button>
+        <button class="btn" @click="chooseTexture"><Icon n="upload" :size="16" />{{ draft.editing ? "Replace texture" : "Choose a texture" }}</button>
       </div></div>
       <div v-if="draft.err" class="err">{{ draft.err }}</div>
       <label>Arm style</label>
@@ -172,9 +173,9 @@ async function removeDraft() {
       <div v-if="!signed" class="muted">Sign in to use your capes.</div>
       <div v-else-if="profile && !profile.capes.length" class="muted">No capes on this account.</div>
       <div class="row">
-        <button class="btn accent" :disabled="!draft.editing && !draft.png" @click="saveDraft">✔ {{ draft.editing ? "Save" : "Add skin" }}</button>
-        <button class="btn" @click="draft = null">✖ Cancel</button>
-        <button v-if="draft.editing" class="btn danger" @click="removeDraft">🗑 Delete</button>
+        <button class="btn accent" :disabled="!draft.editing && !draft.png" @click="saveDraft"><Icon n="check" :size="16" />{{ draft.editing ? "Save" : "Add skin" }}</button>
+        <button class="btn" @click="draft = null"><Icon n="close" :size="15" />Cancel</button>
+        <button v-if="draft.editing" class="btn danger" @click="removeDraft"><Icon n="trash" :size="16" />Delete</button>
       </div>
     </Modal>
   </div>

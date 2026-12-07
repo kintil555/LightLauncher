@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Icon from "./Icon.vue";
 import { computed, ref, watch } from "vue";
 import { setOverlay } from "../app";
 import { clearFinishedDownloads, downloads, onProgress, type Download } from "../api";
@@ -23,7 +24,7 @@ const size = (d: Download) => (d.count ? `${d.done}/${d.total}` : `${(d.done / 1
 
 <template>
   <div class="dl">
-    <button class="btn" :class="{ accent: running.length }" title="Downloads" @click="open = !open">{{ running.length ? `⬇ ${Math.round(frac * 100)}%` : "⬇" }}</button>
+    <button class="btn" :class="{ accent: running.length }" title="Downloads" @click="open = !open"><Icon n="download" :size="16" /><template v-if="running.length">{{ Math.round(frac * 100) }}%</template></button>
     <div v-if="open" class="card pop">
       <div class="row"><strong class="grow">Downloads</strong><button class="btn" @click="clearFinishedDownloads()">Clear finished</button></div>
       <p v-if="!list.length" class="muted">Nothing downloading.</p>
