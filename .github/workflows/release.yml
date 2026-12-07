@@ -35,22 +35,12 @@ jobs:
           echo "Releasing $tag"
   build:
     needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            src: target/release/emeraldlauncher
-            asset: emeraldlauncher-linux-x64
-          - os: windows-latest
-            src: target/release/emeraldlauncher.exe
-            asset: emeraldlauncher-windows-x64.exe
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Linux deps
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgtk-3-dev
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Set version from tag
@@ -58,18 +48,23 @@ jobs:
         run: |
           v="${{ needs.version.outputs.tag }}"
           v="${v#v}"
-          sed -i "0,/^version = \".*\"/s//version = \"$v\"/" Cargo.toml
-      - run: cargo build --release
+          sed -i "0,/^version = \".*\"/s//version = \"$v\"/" src-tauri/Cargo.toml
+          sed -i "0,/\"version\": \".*\"/s//\"version\": \"$v\"/" src-tauri/tauri.conf.json
+      - name: Install frontend deps
+        working-directory: ui
+        run: npm install
+      - name: Build Tauri app
+        run: npx --prefix ui tauri build --no-bundle
         env:
           EMERALDLAUNCHER_DEFAULT_CLIENT_ID: ${{ secrets.LL_CLIENT_ID }}
           EMERALDLAUNCHER_DEFAULT_CF_KEY: ${{ secrets.LL_CF_KEY }}
       - name: Rename asset
         shell: bash
-        run: cp "${{ matrix.src }}" "${{ matrix.asset }}"
+        run: cp target/release/lightlauncher-tauri.exe lightlauncher-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: lightlauncher-windows-x64.exe
+          path: lightlauncher-windows-x64.exe
           if-no-files-found: error
   release:
     needs: [version, build]

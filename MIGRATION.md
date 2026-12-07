@@ -2,7 +2,7 @@
 
 Goal: same launcher and same look, but Modrinth-App-style architecture:
 Tauri 2 shell · Vue 3 + Vue Router + Vite frontend (`ui/`) · UI-free Rust backend (`crates/core`) called through
-Tauri commands (`src-tauri/src/lib.rs`). `main` (egui) keeps working until every page is ported.
+Tauri commands (`src-tauri/src/lib.rs`). The egui app was DELETED from `main` (last egui commit: `8c36b06`, use `git show 8c36b06:src/<file>` to port a page); every feature not listed under Done below is not available yet.
 Only the *architecture* is copied from Modrinth; no Modrinth code/design (their frontend is GPL-3.0).
 
 **Do not compile locally; CI (`.github/workflows/migration.yml`) is the compiler.** The code on this branch has
@@ -20,7 +20,7 @@ NEVER been compiled — expect to fix small errors from the first CI run.
   Long jobs emit a throttled `progress` event (100 ms, trailing edge kept); the UI refetches on it (`onProgress` in `ui/src/api.ts`).
 - `ui` — Vue app. Tokens in `src/styles/tokens.css` (from `src/theme.rs`). Pages: Home (cards + play/stop), Instances (list + create), InstanceDetail (Play/Stop, content tabs, logs, duplicate/delete),
   Discover (type tabs, instance filter, install), Settings (default Java), SeedMap (iframe); Downloads popup in `App.vue`.
-- `src` — the old egui app (still builds from the root package).
+- Root `Cargo.toml` is a virtual workspace (`crates/core`, `src-tauri`).
 
 ## Done (~75%)
 - [x] Workspace, core crate, Tauri shell, CSP allow-list, capabilities, Vue shell, tokens, fonts
@@ -45,3 +45,6 @@ NEVER been compiled — expect to fix small errors from the first CI run.
 ## Rules learned in the egui app (keep them)
 - Cap anything that grows (logs, texture caches); write settings once after editing ends, not per keystroke.
 - One embedded web view at most; never navigate it outside the allow-list.
+
+## Still to port from the egui code (see `git show 8c36b06:src/...`)
+skins.rs, skinview.rs, seedmap.rs, blocks.rs, appsettings.rs (storage cleanup, move data folder), updater.rs, icons.rs, theme.rs (accent/glass/dock look).

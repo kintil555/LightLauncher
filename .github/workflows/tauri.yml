@@ -16,6 +16,8 @@ jobs:
       - name: Install frontend deps
         working-directory: ui
         run: npm install
+      - name: Core tests
+        run: cargo test -p lightlauncher-core
       # `tauri build` runs `npm --prefix ../ui run build` (beforeBuildCommand) and embeds ui/dist in the exe
       - name: Build Tauri app
         run: npx --prefix ui tauri build --no-bundle
