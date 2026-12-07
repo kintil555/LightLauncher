@@ -255,6 +255,16 @@ fn install_content(app: AppHandle, state: State<'_, AppState>, id: String, proje
     Ok(())
 }
 
+/// Opens an http(s) link in the system browser (description links must never navigate the app webview).
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only http(s) links can be opened".into());
+    }
+    store::open_url(&url);
+    Ok(())
+}
+
 // ---------- Downloads ----------
 
 #[tauri::command]
@@ -306,6 +316,7 @@ pub fn run() {
             instance_content,
             open_instance_folder,
             install_content,
+            open_url,
             downloads,
             clear_finished_downloads,
             get_settings,

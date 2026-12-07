@@ -66,3 +66,13 @@ export function onProgress(fn: () => void) {
   });
   onUnmounted(() => off?.());
 }
+
+export interface GalleryImage { url: string; title: string; desc: string }
+export interface ProjectInfo {
+  body: string; categories: string[]; loaders: string[]; game_versions: string[]; license: string;
+  followers: number; published: string; updated: string; env: string; links: [string, string][];
+  client: string; server: string; donations: [string, string][]; gallery: GalleryImage[];
+  [k: string]: unknown;
+}
+export const projectInfo = (id: string) => invoke<ProjectInfo>("project_info", { id });
+export const openUrl = (url: string) => invoke<void>("open_url", { url });

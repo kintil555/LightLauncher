@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
 import { installContent, listInstances, searchProjects, type Hit, type Instance } from "../api";
 
+const router = useRouter();
 const types: [string, string][] = [["mod", "Mods"], ["resourcepack", "Resource packs"], ["shader", "Shaders"]];
 const ptype = ref("mod");
 const q = ref("");
@@ -71,7 +73,7 @@ async function install(h: Hit) {
       <article v-for="h in hits" :key="h.id" class="card hit">
         <img v-if="h.icon" :src="h.icon" width="56" height="56" loading="lazy" />
         <div class="grow">
-          <strong>{{ h.title }}</strong> <span class="muted">by {{ h.author }}</span>
+          <strong class="link" @click="router.push({ path: `/project/${h.id}`, query: { title: h.title } })">{{ h.title }}</strong> <span class="muted">by {{ h.author }}</span>
           <div class="muted">{{ h.desc }}</div>
         </div>
         <button class="btn accent" @click="install(h)">Install</button>
@@ -83,6 +85,8 @@ async function install(h: Hit) {
 <style scoped>
 .tabs, .bar-row { margin-bottom: 12px; }
 .grow { flex: 1; }
+.link { cursor: pointer; }
+.link:hover { color: var(--accent); }
 .list { display: grid; gap: 8px; }
 .hit { display: flex; gap: 12px; align-items: center; }
 .hit img { border-radius: 10px; object-fit: cover; }
