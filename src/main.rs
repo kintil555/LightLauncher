@@ -2,26 +2,20 @@
 #![allow(deprecated)]
 
 // UI-free modules now live in crates/core (re-exported so `crate::modrinth` etc. keep working)
-pub use lightlauncher_core::{files, jarmeta, modrinth, nbt, seedgen};
+pub use lightlauncher_core::{html, auth, config, content, curseforge, files, hub, jarmeta, launch, loader, modpack, modrinth, mojang, nbt, runtime, seedgen, settings, store, Notify};
+/// Bridge egui's repaint into the UI-free core.
+pub fn nfy(ctx: &egui::Context) -> Notify {
+    let c = ctx.clone();
+    Notify::new(move || c.request_repaint())
+}
 mod appsettings;
 mod blocks;
-mod auth;
-mod config;
-mod content;
-mod curseforge;
-mod launch;
-mod hub;
 mod icons;
-mod loader;
 mod md;
 mod player;
-mod modpack;
-mod mojang;
 mod seedmap;
-mod runtime;
 mod skins;
 mod skinview;
-mod store;
 mod theme;
 mod updater;
 
@@ -768,12 +762,12 @@ impl App {
     fn install_instance(&mut self, ctx: &egui::Context, inst: store::Instance, entry: VersionEntry) {
         if inst.loader == "vanilla" {
             self.log(&inst.id, format!("Downloading client jar {}…", inst.version));
-            mojang::start_client_download(entry, self.downloads.clone(), ctx.clone());
+            mojang::start_client_download(entry, self.downloads.clone(), nfy(ctx));
             return;
         }
         // Marked as busy so Play cannot start a second install.
         self.running.lock().unwrap().insert(inst.id.clone(), None);
-        let (dls, ctx, logs, running) = (self.downloads.clone(), ctx.clone(), self.logs.clone(), self.running.clone());
+        let (dls, ctx, logs, running) = (self.downloads.clone(), nfy(ctx), self.logs.clone(), self.running.clone());
         std::thread::spawn(move || {
             let log = |m: String| {
                 launch::push_log(&logs, &inst.id, m);
@@ -814,7 +808,7 @@ impl App {
         };
         self.log(id, format!("Preparing {}…", inst.version));
         self.show_dl = true;
-        launch::launch(inst, entry, self.downloads.clone(), ctx.clone(), self.logs.clone(), self.running.clone());
+        launch::launch(inst, entry, self.downloads.clone(), nfy(ctx), self.logs.clone(), self.running.clone());
     }
 
     fn discover_instance(&self) -> Option<store::Instance> {
@@ -865,7 +859,7 @@ impl App {
         modpack::Env {
             manifest: self.manifest.clone(),
             dls: self.downloads.clone(),
-            ctx: ctx.clone(),
+            ctx: nfy(ctx),
             logs: self.logs.clone(),
             running: self.running.clone(),
             pending: self.pending.clone(),
@@ -875,7 +869,7 @@ impl App {
     fn install_content(&mut self, ctx: &egui::Context, inst: store::Instance, p: &InstallPick) {
         self.log(&inst.id, format!("Installing {}…", p.title));
         self.show_dl = true;
-        content::install(inst, p.project.clone(), p.title.clone(), p.ptype.clone(), self.downloads.clone(), ctx.clone(), self.logs.clone());
+        content::install(inst, p.project.clone(), p.title.clone(), p.ptype.clone(), self.downloads.clone(), nfy(ctx), self.logs.clone());
     }
 
     fn install_hit(&mut self, ctx: &egui::Context, h: modrinth::Hit) {
@@ -2619,7 +2613,7 @@ impl App {
             *self.auth.lock().unwrap() = auth::Auth::Idle;
         }
         if login {
-            auth::start_login(String::new(), self.auth.clone(), self.account.clone(), ctx.clone());
+            auth::start_login(String::new(), self.auth.clone(), self.account.clone(), nfy(ctx));
         }
         self.account_open = open;
     }

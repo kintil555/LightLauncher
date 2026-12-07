@@ -9,33 +9,38 @@ Only the *architecture* is copied from Modrinth; no Modrinth code/design (their 
 NEVER been compiled — expect to fix small errors from the first CI run.
 
 ## Layout
-- `crates/core` — backend crate. Moved so far: `modrinth`, `nbt`, `files`, `jarmeta`, `seedgen` (+ `vendor/` C, `build.rs`).
-  The egui app re-exports them in `src/main.rs` (`pub use lightlauncher_core::{...}`) so `crate::modrinth` still resolves.
-- `src-tauri` — Tauri app. Commands so far: `search_projects`, `project_info`, `project_versions`.
-- `ui` — Vue app. Tokens in `src/styles/tokens.css` (from `src/theme.rs`). Pages: Home/Instances (stubs), Discover (search works), SeedMap (iframe).
+- `crates/core` — backend crate (UI-free). Moved: `modrinth`, `nbt`, `files`, `jarmeta`, `seedgen`, `auth`, `config`, `content`,
+  `curseforge`, `hub`, `launch`, `loader`, `modpack`, `mojang`, `runtime`, `store`, plus new `notify` (`Notify` callback),
+  `html` (HTML→markdown, was in `md.rs`) and `settings` (data half of `appsettings.rs`).
+  The egui app re-exports them in `src/main.rs` (`pub use lightlauncher_core::{...}`) so `crate::modrinth` still resolves;
+  egui call sites pass `nfy(ctx)` (wraps `ctx.request_repaint()` in a `Notify`).
+- `src-tauri` — Tauri app. Commands: Modrinth (`search_projects`, `project_info`, `project_versions`), versions (`game_versions`, `loader_list`, `loader_versions`),
+  instances (`list/create/update/delete/duplicate_instance`, `play`, `stop`, `running_instances`, `instance_logs`, `instance_content`,
+  `open_instance_folder`, `install_content`), `downloads`, `clear_finished_downloads`, `get/save_settings`.
+  Long jobs emit a throttled `progress` event (100 ms, trailing edge kept); the UI refetches on it (`onProgress` in `ui/src/api.ts`).
+- `ui` — Vue app. Tokens in `src/styles/tokens.css` (from `src/theme.rs`). Pages: Home (cards + play/stop), Instances (list + create), InstanceDetail (Play/Stop, content tabs, logs, duplicate/delete),
+  Discover (type tabs, instance filter, install), Settings (default Java), SeedMap (iframe); Downloads popup in `App.vue`.
 - `src` — the old egui app (still builds from the root package).
 
-## Done (~50%)
-- [x] Workspace, core crate with 5 leaf modules, Serialize on Modrinth types
-- [x] Tauri shell, CSP allow-list (wkd.gg, YouTube, Vimeo, Twitch), capabilities
-- [x] Vue shell: dock, hash router, breadcrumb back button, design tokens, fonts
-- [x] Discover search → Modrinth, SeedMap page as plain iframe
+## Done (~75%)
+- [x] Workspace, core crate, Tauri shell, CSP allow-list, capabilities, Vue shell, tokens, fonts
+- [x] Step 1: backend decoupled from egui (`Notify`), 11 modules + `html` + `settings` moved to core
+- [x] Step 2 (core part): instances CRUD, play/stop, downloads, logs, content install, settings commands + `progress` event
+- [x] Step 3 (partial): Home, Instances, InstanceDetail, Discover (filter + install), Settings (Java), Downloads popup
+- [ ] Still not compiled: first CI run will show the real errors; fix them first.
 
 ## Next (in this order)
-1. **Decouple backend from egui** — `launch`, `auth`, `loader`, `mojang`, `modpack`, `content`, `runtime` take `egui::Context`
-   only to call `request_repaint()`. Replace with `type Notify = Arc<dyn Fn() + Send + Sync>` in core; in Tauri pass a closure
-   that emits a Tauri event (`app.emit("progress", ..)`), in egui pass `move || ctx.request_repaint()`.
-   Also: `store` imports `appsettings` (split the settings *data* from its egui window), `curseforge` imports `md` (egui markdown) —
-   move only the data-fetching parts. Then `git mv` the modules into `crates/core/src` + add to `lib.rs` + re-export in `src/main.rs`.
-2. Commands + events: instances CRUD, play/stop, downloads progress, logs (core already caps logs at 4000 lines: `launch::push_log`).
-3. Pages: Instances/instance page (tabs Content, Files, Worlds, Logs), Home (world thumbnails from `nbt`), Discover (tabs, filters, project page, install),
-   Skins (3D preview via skinview3d or three.js), account window, app settings.
-4. Seed map: iframe cannot fill WKD's seed form (cross-origin). Options: reverse-engineer WKD's `s=` token
+1. Fix the first CI run (`migration` workflow: `cargo check --workspace`, `cargo test -p lightlauncher-core`, `npm run build`).
+2. Pages still missing: Skins (3D preview via skinview3d or three.js; `src/skins.rs` + `skinview.rs` still egui), account window
+   (`auth` is in core, needs `login_start`/`account` commands + event), modpacks (`modpack` is in core, needs commands + Discover tab),
+   project page (description via `project_info`), Home world thumbnails (`nbt` in core), instance settings (Java/RAM/launch opts via `update_instance`),
+   app settings beyond Java (storage cleanup, move data folder: logic is still in `src/appsettings.rs`; move the non-egui functions to core `settings`).
+3. Seed map: iframe cannot fill WKD's seed form (cross-origin). Options: reverse-engineer WKD's `s=` token
    (protobuf-like; example `1.WgQyNi4zAACABNTvoATsjrwBgPCF2iwAAQ4B…` contains the version string "26.3"), or ask WKD for a seed URL param.
    Keep `seedgen` in core if a native fallback is wanted; otherwise remove cubiomes (`crates/core/vendor`, `build.rs`).
-5. Markdown/video: render descriptions as HTML (sanitize; allow only iframes from the CSP hosts). YouTube works as a normal iframe here;
+4. Markdown/video: render descriptions as HTML (sanitize; allow only iframes from the CSP hosts). YouTube works as a normal iframe here;
    `src/player.rs` (child WebView, loopback server for the Referer) is NOT needed in Tauri.
-6. Updater (`updater.rs`), packaging (`bundle.active = true`, release workflow), delete egui code and the root package last.
+5. Updater (`updater.rs`), packaging (`bundle.active = true`, release workflow), delete egui code and the root package last.
 
 ## Rules learned in the egui app (keep them)
 - Cap anything that grows (logs, texture caches); write settings once after editing ends, not per keystroke.

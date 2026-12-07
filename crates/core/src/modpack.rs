@@ -4,7 +4,7 @@ use crate::launch::{self, Logs, Running};
 use crate::loader;
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::store;
-use eframe::egui;
+use crate::notify::Notify;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
@@ -18,7 +18,7 @@ pub type Manifest = Arc<Mutex<Option<Result<Vec<VersionEntry>, String>>>>;
 pub struct Env {
     pub manifest: Manifest,
     pub dls: Downloads,
-    pub ctx: egui::Context,
+    pub ctx: Notify,
     pub logs: Logs,
     pub running: Running,
     pub pending: Pending,

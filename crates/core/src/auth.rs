@@ -1,6 +1,6 @@
 //! Microsoft login via the `minecraft-auth` crate (device code + browser/loopback) -> Xbox -> Minecraft.
 use crate::store;
-use eframe::egui;
+use crate::notify::Notify;
 use minecraft_auth::java::JavaAuthManager;
 use minecraft_auth::msa::{constants, MsaApplicationConfig, MsaEnvironment};
 use serde::{Deserialize, Serialize};
@@ -129,7 +129,7 @@ fn finish(res: Result<(Account, serde_json::Value), String>, slot: &AccountSlot,
     }
 }
 
-pub fn start_login(client_id: String, state: AuthState, slot: AccountSlot, ctx: egui::Context) {
+pub fn start_login(client_id: String, state: AuthState, slot: AccountSlot, ctx: Notify) {
     *state.lock().unwrap() = Auth::Working("Requesting code…".into());
     std::thread::spawn(move || {
         let set = |a: Auth| {

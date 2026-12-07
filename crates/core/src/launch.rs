@@ -3,7 +3,7 @@ use crate::loader;
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::runtime;
 use crate::store;
-use eframe::egui;
+use crate::notify::Notify;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufReader, Read};
@@ -95,7 +95,7 @@ pub fn fetch(url: &str, dest: &Path) -> Result<(), String> {
     std::fs::rename(&tmp, dest).map_err(|e| e.to_string())
 }
 
-pub fn par_fetch(jobs: Vec<(String, PathBuf)>, threads: usize, dls: &Downloads, id: u64, ctx: &egui::Context) -> Result<(), String> {
+pub fn par_fetch(jobs: Vec<(String, PathBuf)>, threads: usize, dls: &Downloads, id: u64, ctx: &Notify) -> Result<(), String> {
     mojang::update(dls, id, |d| d.total = jobs.len() as u64);
     let queue = Arc::new(Mutex::new(jobs));
     let done = Arc::new(AtomicU64::new(0));
@@ -195,7 +195,7 @@ pub fn stop(running: &Running, id: &str) {
     }
 }
 
-pub fn launch(inst: store::Instance, entry: VersionEntry, dls: Downloads, ctx: egui::Context, logs: Logs, running: Running) {
+pub fn launch(inst: store::Instance, entry: VersionEntry, dls: Downloads, ctx: Notify, logs: Logs, running: Running) {
     running.lock().unwrap().insert(inst.id.clone(), None);
     ctx.request_repaint();
     std::thread::spawn(move || {
@@ -218,7 +218,7 @@ fn run(
     inst: &store::Instance,
     entry: &VersionEntry,
     dls: &Downloads,
-    ctx: &egui::Context,
+    ctx: &Notify,
     log: &(impl Fn(String) + Clone + Send + 'static),
     running: &Running,
 ) -> Result<(), String> {

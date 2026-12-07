@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import Downloads from "./components/Downloads.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -9,6 +10,7 @@ const dock = [
   { to: "/discover", label: "Discover", icon: "✦" },
   { to: "/instances", label: "Instances", icon: "▣" },
   { to: "/seedmap", label: "Seed Map", icon: "🗺" },
+  { to: "/settings", label: "Settings", icon: "⚙" },
 ];
 const title = computed(() => String(route.meta.title ?? ""));
 </script>
@@ -19,9 +21,10 @@ const title = computed(() => String(route.meta.title ?? ""));
       <button class="btn" :disabled="route.path === '/'" @click="router.back()">‹ Back</button>
       <span class="crumb">{{ title }}</span>
     </header>
+    <Downloads />
     <main class="page"><router-view /></main>
     <nav class="dock">
-      <router-link v-for="d in dock" :key="d.to" :to="d.to" class="dock-btn" :class="{ on: route.path === d.to }" :title="d.label">
+      <router-link v-for="d in dock" :key="d.to" :to="d.to" class="dock-btn" :class="{ on: d.to === '/' ? route.path === '/' : route.path.startsWith(d.to) }" :title="d.label">
         <span>{{ d.icon }}</span>
       </router-link>
     </nav>

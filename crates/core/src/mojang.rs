@@ -1,4 +1,5 @@
-use eframe::egui;
+use crate::notify::Notify;
+use serde::Serialize;
 use serde_json::Value;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,21 +9,22 @@ use crate::store;
 
 pub const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct VersionEntry {
     pub id: String,
     pub kind: String, // release | snapshot | old_beta | old_alpha
     pub url: String,
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Status {
     Running,
     Done,
     Failed(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Download {
     pub id: u64,
     pub label: String,
@@ -68,7 +70,7 @@ pub fn update(dls: &Downloads, id: u64, f: impl FnOnce(&mut Download)) {
 }
 
 /// Downloads the vanilla client jar + version json in a background thread.
-pub fn start_client_download(entry: VersionEntry, dls: Downloads, ctx: egui::Context) {
+pub fn start_client_download(entry: VersionEntry, dls: Downloads, ctx: Notify) {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut g) = dls.lock() {
         g.push(Download {
@@ -94,7 +96,7 @@ pub fn start_client_download(entry: VersionEntry, dls: Downloads, ctx: egui::Con
 }
 
 /// Blocking variant of `start_client_download`, used before installing a mod loader.
-pub fn download_client(entry: &VersionEntry, dls: &Downloads, ctx: &egui::Context) -> Result<(), String> {
+pub fn download_client(entry: &VersionEntry, dls: &Downloads, ctx: &Notify) -> Result<(), String> {
     let json = store::versions_dir().join(&entry.id).join(format!("{}.json", entry.id));
     if store::jar_path(&entry.id).exists() && json.exists() {
         return Ok(());
@@ -105,7 +107,7 @@ pub fn download_client(entry: &VersionEntry, dls: &Downloads, ctx: &egui::Contex
     res
 }
 
-fn run(entry: &VersionEntry, dls: &Downloads, id: u64, ctx: &egui::Context) -> Result<(), String> {
+fn run(entry: &VersionEntry, dls: &Downloads, id: u64, ctx: &Notify) -> Result<(), String> {
     let dir = store::versions_dir().join(&entry.id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let jar = store::jar_path(&entry.id);

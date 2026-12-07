@@ -238,7 +238,7 @@ pub fn resolve_java(java: &str) -> String {
     if java != "java" {
         return java.to_string();
     }
-    if let Some(g) = crate::appsettings::global_java() {
+    if let Some(g) = crate::settings::global_java() {
         return g;
     }
     std::env::var("JAVA_HOME")
