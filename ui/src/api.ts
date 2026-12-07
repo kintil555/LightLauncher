@@ -165,4 +165,4 @@ export const instanceInfo = (id: string) => invoke<InstInfo | null>("instance_in
 export const contentMeta = (id: string, folder: string, names: string[]) => invoke<ContentMeta[]>("content_meta", { id, folder, names });
 export const addContent = (id: string, folder: string, paths: string[]) => invoke<number>("add_content", { id, folder, paths });
 export const pickFiles = (name: string, exts: string[]) => invoke<string[]>("pick_files", { name, exts });
-export const resolveInstalled = (id: string, folder: string, name: string) => invoke<{ project: string | null; title: string; desc: string }>("resolve_installed", { id, folder, name });
+export const resolveInstalled = (id: string, folder: string, name: string) => invoke<{ project: string | null; title: string; desc: string; author: string; downloads: number; icon: string }>("resolve_installed", { id, folder, name });

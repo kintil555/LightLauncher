@@ -644,6 +644,9 @@ struct Resolved {
     project: Option<String>,
     title: String,
     desc: String,
+    author: String,
+    downloads: u64,
+    icon: String,
 }
 
 /// Details for a file already in an instance: found on Modrinth by SHA-1, else what the file itself says.
@@ -653,8 +656,15 @@ async fn resolve_installed(id: String, folder: String, name: String) -> Result<R
         let p = content_path(&id, &folder, &name)?;
         let meta = jarmeta::read(&p, &folder);
         Ok(match modrinth::sha1_of(&p).and_then(|h| modrinth::hit_by_hash(&h)) {
-            Ok(h) => Resolved { project: Some(h.id), title: h.title, desc: meta.desc },
-            Err(_) => Resolved { project: None, title: meta.name, desc: meta.desc },
+            Ok(h) => Resolved {
+                project: Some(h.id),
+                title: h.title,
+                desc: if h.desc.is_empty() { meta.desc } else { h.desc },
+                author: h.author,
+                downloads: h.downloads,
+                icon: h.icon,
+            },
+            Err(_) => Resolved { project: None, title: meta.name, desc: meta.desc, author: String::new(), downloads: 0, icon: String::new() },
         })
     })
     .await

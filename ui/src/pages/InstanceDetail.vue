@@ -70,7 +70,7 @@ async function details(r: ContentMeta) {
   error.value = "";
   try {
     const x = await resolveInstalled(id.value, folder.value, r.file);
-    if (x.project) router.push({ name: "project", params: { id: x.project }, query: { title: x.title, ptype: KINDS[sub.value][2] } });
+    if (x.project) router.push({ name: "project", params: { id: x.project }, query: { title: x.title, ptype: KINDS[sub.value][2], desc: x.desc, author: x.author, downloads: String(x.downloads), icon: x.icon } });
     else detail.value = { title: x.title || r.file, desc: x.desc || "No description available (file not found on Modrinth)." };
   } catch (e) {
     error.value = String(e);
