@@ -384,14 +384,30 @@ pub fn glass_window<R>(
     offset: [f32; 2],
     add: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
+    glass_window_ex(ctx, title, width, open, anchor, offset, true, add)
+}
+
+/// `glass_window` with control over outside-click / Esc dismissal. Pass `dismiss = false` while the window
+/// shows something that must not vanish by accident (e.g. a sign-in code while the user is in the browser).
+pub fn glass_window_ex<R>(
+    ctx: &egui::Context,
+    title: &str,
+    width: Option<f32>,
+    open: Option<&mut bool>,
+    anchor: egui::Align2,
+    offset: [f32; 2],
+    dismiss: bool,
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<R> {
     // Centered windows are modals: dimmed backdrop, click outside or Esc closes, always above the dock.
     let modal = anchor == egui::Align2::CENTER_CENTER;
     let win_id = egui::Id::new(("glass_window", title));
     let mut open = open;
     let mut win = egui::Window::new(title).id(win_id).collapsible(false).resizable(false).anchor(anchor, offset);
     if modal {
-        let dismissed = scrim(ctx, ("glass_window", title)) || (open.is_some() && !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape)));
-        if dismissed {
+        let clicked = scrim(ctx, ("glass_window", title));
+        let esc = open.is_some() && !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        if dismiss && (clicked || esc) {
             if let Some(o) = open.as_deref_mut() {
                 *o = false;
                 return None;

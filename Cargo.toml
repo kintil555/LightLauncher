@@ -5,7 +5,7 @@ edition = "2021"
 description = "Modern Minecraft Java launcher written in Rust"
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "default_fonts", "wgpu", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "links", "wgpu", "wayland", "x11"] }
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 egui_glass = "0.2.0"
 serde = { version = "1", features = ["derive"] }

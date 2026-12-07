@@ -2371,7 +2371,10 @@ impl App {
         let (mut sign_out, mut cancel, mut login) = (false, false, false);
         let acct = self.account.lock().unwrap().clone();
         let st = self.auth.lock().unwrap().clone();
-        theme::glass_window(ctx, "Account", Some(380.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], |ui| {
+        // While a sign-in is in progress the window only closes with its own buttons, so clicking the launcher
+        // again after visiting the browser does not dismiss the code.
+        let signing_in = acct.is_none() && matches!(st, auth::Auth::Code { .. } | auth::Auth::Working(_));
+        theme::glass_window_ex(ctx, "Account", Some(380.0), Some(&mut open), Align2::CENTER_CENTER, [0.0, 0.0], !signing_in, |ui| {
                 ui.set_width(380.0);
                 ui.separator();
                 if let Some(a) = &acct {
