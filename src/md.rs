@@ -191,22 +191,33 @@ fn video_card(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, url: &str) {
     let key = yt.clone().unwrap_or_else(|| url.to_string());
     let w = ui.available_width().min(640.0);
     let size = vec2(w, w * 9.0 / 16.0);
+    let thumb = yt.as_ref().and_then(|id| icons.url_px(ctx, &format!("https://img.youtube.com/vi/{id}/mqdefault.jpg"), 640));
     if crate::player::inline_active().as_deref() == Some(key.as_str()) {
         // Playing inline: the WebView child sits exactly on this rect while it is fully visible.
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::BLACK);
         crate::player::inline_seen(&key);
         let clip = ui.clip_rect();
         let layer = ui.layer_id();
         let uncovered = [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom(), rect.center()]
             .iter()
             .all(|p| ctx.layer_id_at(*p).map(|l| l == layer).unwrap_or(true));
-        if clip.contains_rect(rect) && uncovered {
-            crate::player::inline_place(&key, rect);
+        let fully = clip.contains_rect(rect) && uncovered;
+        // Never a solid black box: while the native WebView is hidden (scrolled partly out, covered) or a frame
+        // behind the scroll, the card shows the video thumbnail, so nothing flashes black.
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(10), col_bg());
+        if let Some(t) = &thumb {
+            p.add(egui::epaint::RectShape::filled(rect, CornerRadius::same(10), Color32::WHITE).with_texture(t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
         }
+        if fully {
+            crate::player::inline_place(&key, rect);
+        } else {
+            p.rect_filled(rect, CornerRadius::same(10), Color32::from_black_alpha(110));
+            p.text(rect.center(), Align2::CENTER_CENTER, "Playing - scroll back to see the video", FontId::proportional(14.0), Color32::WHITE);
+        }
+        p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, col_card_hover()), egui::StrokeKind::Inside);
         return;
     }
-    let thumb = yt.as_ref().and_then(|id| icons.url_px(ctx, &format!("https://img.youtube.com/vi/{id}/mqdefault.jpg"), 640));
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let hov = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let p = ui.painter();
