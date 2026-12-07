@@ -27,9 +27,11 @@ tar = { version = "0.4", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
-# In-app video player window (WebView2).
-tao = "0.38"
+# Inline video player (WebView2 child of the launcher window).
 wry = "0.58"
+
+[build-dependencies]
+cc = "1"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

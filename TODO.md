@@ -14,6 +14,10 @@
 - [x] Mod loaders: Fabric, Quilt, Forge, NeoForge install per instance (legacy Forge installers not supported)
 - [x] Microsoft OAuth client ID field in Account window (auto-saved)
 
+- [x] Inline video player in project descriptions (WebView2 child, follows the card, pauses when hidden)
+- [x] Seed Map tab (cubiomes): seed or world from an instance, version-matched biomes, structures, spawn, player; zoom in for a tilted 3D terrain view
+- [x] Instance cards: map thumbnail of the last played world around the player's last position
+
 ## Next
 - [ ] Put Minecraft Five font (FontStruct #2655924) in `assets/fonts/` (loaded at runtime; embed with `include_bytes!`)
 - [x] Java runtime auto download (Adoptium) + default Java path in App settings

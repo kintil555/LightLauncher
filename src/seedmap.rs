@@ -1,0 +1,987 @@
+//! Seed map: a Chunkbase-style biome map of any seed for the matching Minecraft version (cubiomes),
+//! with structures, spawn and the player's last position. Zooming in far tilts the camera into a 3D
+//! view of the terrain around the centre. Also renders the "last location" thumbnails on instance cards.
+use crate::nbt::{self, WorldInfo};
+use crate::seedgen::{self, Gen, Structure};
+use crate::store;
+use crate::theme::{self, col_accent, col_bg, col_card, col_card_hover, MUTED, TEXT};
+use eframe::egui::{
+    self, epaint::Mesh, pos2, vec2, Align2, Color32, ColorImage, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, TextureHandle,
+    TextureId, TextureOptions, Ui,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+/// Cells per tile side.
+const TILE: i32 = 128;
+/// Blocks per cell of the cached zoom levels (cubiomes scales).
+const SCALES: [i32; 4] = [4, 16, 64, 256];
+/// Pixels per block where the tilted 3D view takes over.
+const ZOOM_3D: f32 = 1.6;
+const ZOOM_MIN: f32 = 1.0 / 160.0;
+const ZOOM_MAX: f32 = 12.0;
+/// Side of the 3D terrain patch in 1:4 cells (112 cells = 448 blocks around the centre).
+const N3D: i32 = 112;
+/// Side of a structure lookup tile in blocks.
+const STILE: i32 = 2048;
+const SEA: f32 = 63.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+struct World {
+    mc: i32,
+    seed: i64,
+    dim: i32,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Job {
+    Tile { w: World, scale: i32, tx: i32, tz: i32 },
+    Structs { w: World, sx: i32, sz: i32 },
+    Terrain { w: World, cx: i32, cz: i32 },
+    Spawn { w: World },
+}
+
+enum Done {
+    Tile { w: World, scale: i32, tx: i32, tz: i32, ids: Vec<i32> },
+    Structs { w: World, sx: i32, sz: i32, list: Vec<(Structure, i32, i32)> },
+    Terrain(Terrain),
+    Spawn { w: World, pos: (i32, i32) },
+}
+
+struct Terrain {
+    w: World,
+    /// North-west corner in 1:4 cells.
+    cx: i32,
+    cz: i32,
+    /// Heights in blocks; None when the dimension/version has no height model (flat patch).
+    h: Option<Vec<f32>>,
+    ids: Vec<i32>,
+}
+
+impl Terrain {
+    /// Bilinear height at block (x, z), None outside the patch.
+    fn height_at(&self, x: f64, z: f64) -> Option<f32> {
+        let h = self.h.as_ref()?;
+        let fx = x / 4.0 - self.cx as f64 - 0.5;
+        let fz = z / 4.0 - self.cz as f64 - 0.5;
+        if fx < 0.0 || fz < 0.0 || fx >= (N3D - 1) as f64 || fz >= (N3D - 1) as f64 {
+            return None;
+        }
+        let (ix, iz) = (fx as usize, fz as usize);
+        let (tx, tz) = ((fx - ix as f64) as f32, (fz - iz as f64) as f32);
+        let n = N3D as usize;
+        let at = |x: usize, z: usize| h[z * n + x].max(SEA);
+        let a = at(ix, iz) * (1.0 - tx) + at(ix + 1, iz) * tx;
+        let b = at(ix, iz + 1) * (1.0 - tx) + at(ix + 1, iz + 1) * tx;
+        Some(a * (1.0 - tz) + b * tz)
+    }
+}
+
+// ---------- background workers ----------
+
+struct Pool {
+    queue: Mutex<VecDeque<Job>>,
+    busy: Mutex<HashSet<Job>>,
+    done: Mutex<Vec<Done>>,
+    cv: Condvar,
+    ctx: Mutex<Option<egui::Context>>,
+}
+
+impl Pool {
+    fn start() -> Arc<Pool> {
+        let pool = Arc::new(Pool {
+            queue: Mutex::new(VecDeque::new()),
+            busy: Mutex::new(HashSet::new()),
+            done: Mutex::new(Vec::new()),
+            cv: Condvar::new(),
+            ctx: Mutex::new(None),
+        });
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 6) - 1;
+        for _ in 0..n {
+            let p = pool.clone();
+            std::thread::spawn(move || worker(p));
+        }
+        pool
+    }
+
+    /// Replaces the queue with what the current view still needs, nearest first.
+    fn set_queue(&self, jobs: Vec<Job>) {
+        let busy = self.busy.lock().unwrap().clone();
+        let mut q = self.queue.lock().unwrap();
+        q.clear();
+        q.extend(jobs.into_iter().filter(|j| !busy.contains(j)));
+        if !q.is_empty() {
+            self.cv.notify_all();
+        }
+    }
+}
+
+fn worker(pool: Arc<Pool>) {
+    let mut gens: HashMap<World, Gen> = HashMap::new();
+    loop {
+        let job = {
+            let mut q = pool.queue.lock().unwrap();
+            loop {
+                if let Some(j) = q.pop_front() {
+                    break j;
+                }
+                q = pool.cv.wait(q).unwrap();
+            }
+        };
+        pool.busy.lock().unwrap().insert(job.clone());
+        let w = match &job {
+            Job::Tile { w, .. } | Job::Structs { w, .. } | Job::Terrain { w, .. } | Job::Spawn { w } => *w,
+        };
+        if !gens.contains_key(&w) {
+            if gens.len() >= 4 {
+                gens.clear();
+            }
+            match Gen::new(w.mc, w.seed, w.dim) {
+                Some(g) => {
+                    gens.insert(w, g);
+                }
+                None => {
+                    pool.busy.lock().unwrap().remove(&job);
+                    continue;
+                }
+            }
+        }
+        let g = &gens[&w];
+        let out = match &job {
+            &Job::Tile { w, scale, tx, tz } => g.biomes(scale, tx * TILE, tz * TILE, TILE, TILE).map(|ids| Done::Tile { w, scale, tx, tz, ids }),
+            &Job::Structs { w, sx, sz } => {
+                let (x0, z0) = (sx * STILE, sz * STILE);
+                let mut list = Vec::new();
+                for s in Structure::ALL.iter().filter(|s| s.dim() == w.dim) {
+                    for (x, z) in g.structures(*s, x0, z0, x0 + STILE - 1, z0 + STILE - 1) {
+                        list.push((*s, x, z));
+                    }
+                }
+                Some(Done::Structs { w, sx, sz, list })
+            }
+            &Job::Terrain { w, cx, cz } => {
+                let ids = g.biomes(4, cx, cz, N3D, N3D).unwrap_or_else(|| vec![0; (N3D * N3D) as usize]);
+                let h = if w.dim == seedgen::NETHER { None } else { g.heights(cx, cz, N3D, N3D) };
+                Some(Done::Terrain(Terrain { w, cx, cz, h, ids }))
+            }
+            &Job::Spawn { w } => Some(Done::Spawn { w, pos: if w.dim == seedgen::OVERWORLD { g.spawn() } else { (0, 0) } }),
+        };
+        if let Some(o) = out {
+            pool.done.lock().unwrap().push(o);
+        }
+        pool.busy.lock().unwrap().remove(&job);
+        if let Some(c) = pool.ctx.lock().unwrap().as_ref() {
+            c.request_repaint();
+        }
+    }
+}
+
+// ---------- helpers ----------
+
+fn biome_color(id: i32) -> Color32 {
+    let [r, g, b] = seedgen::biome_rgb(id);
+    Color32::from_rgb(r, g, b)
+}
+
+fn tile_image(ids: &[i32], side: usize) -> ColorImage {
+    let mut rgb = Vec::with_capacity(ids.len() * 3);
+    for &id in ids {
+        rgb.extend_from_slice(&seedgen::biome_rgb(id));
+    }
+    ColorImage::from_rgb([side, side], &rgb)
+}
+
+fn shade(c: Color32, k: f32) -> Color32 {
+    let f = |v: u8| (v as f32 * k).clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
+}
+
+fn dim_label(d: i32) -> &'static str {
+    match d {
+        seedgen::NETHER => "Nether",
+        seedgen::END => "End",
+        _ => "Overworld",
+    }
+}
+
+/// Camera for the current frame: maps world blocks to screen points.
+#[derive(Clone, Copy)]
+struct Cam {
+    c: Pos2,
+    cx: f64,
+    cz: f64,
+    zoom: f32,
+    /// Plane height the map tiles lie on (terrain height at the centre).
+    h0: f32,
+    sy: f32,
+    cy: f32,
+    sp: f32,
+    cp: f32,
+    tilt: f32,
+    dist: f32,
+}
+
+impl Cam {
+    fn new(rect: Rect, cx: f64, cz: f64, zoom: f32, yaw: f32, tilt: f32, h0: f32) -> Cam {
+        let pitch = (90.0 - 40.0 * tilt).to_radians();
+        Cam {
+            c: rect.center() + vec2(0.0, rect.height() * 0.12 * tilt),
+            cx,
+            cz,
+            zoom,
+            h0,
+            sy: yaw.sin(),
+            cy: yaw.cos(),
+            sp: pitch.sin(),
+            cp: pitch.cos(),
+            tilt,
+            dist: rect.height().max(200.0) * 1.4 / zoom,
+        }
+    }
+
+    /// Screen position and depth (larger = closer to the camera) of a world point.
+    fn proj(&self, x: f64, h: f32, z: f64) -> (Pos2, f32) {
+        let dx = (x - self.cx) as f32;
+        let dz = (z - self.cz) as f32;
+        let dy = h - self.h0;
+        let rx = dx * self.cy - dz * self.sy;
+        let rz = dx * self.sy + dz * self.cy;
+        let sy = rz * self.sp - dy * self.cp;
+        let depth = rz * self.cp + dy * self.sp;
+        let f = 1.0 / (1.0 - self.tilt * depth / self.dist).max(0.25);
+        (self.c + vec2(rx, sy) * self.zoom * f, depth)
+    }
+
+    /// Block coordinates under a screen point on the map plane (exact when flat, approximate when tilted).
+    fn unproj(&self, p: Pos2) -> (f64, f64) {
+        let d = (p - self.c) / self.zoom;
+        let rx = d.x;
+        let rz = d.y / self.sp.max(0.2);
+        let dx = rx * self.cy + rz * self.sy;
+        let dz = -rx * self.sy + rz * self.cy;
+        (self.cx + dx as f64, self.cz + dz as f64)
+    }
+
+    fn flat(&self) -> bool {
+        self.tilt < 0.001 && self.sy.abs() < 1e-4 && self.cy > 0.0
+    }
+}
+
+/// Draws a textured map quad lying on the plane, subdivided when tilted so perspective looks right.
+fn plane_quad(mesh: &mut Mesh, cam: &Cam, x0: f64, z0: f64, x1: f64, z1: f64, uv: Rect, tint: Color32) {
+    let n = if cam.flat() { 1 } else { 4 };
+    let base = mesh.vertices.len() as u32;
+    for j in 0..=n {
+        for i in 0..=n {
+            let (fx, fz) = (i as f64 / n as f64, j as f64 / n as f64);
+            let (p, _) = cam.proj(x0 + (x1 - x0) * fx, cam.h0, z0 + (z1 - z0) * fz);
+            let t = pos2(uv.min.x + uv.width() * fx as f32, uv.min.y + uv.height() * fz as f32);
+            mesh.vertices.push(egui::epaint::Vertex { pos: p, uv: t, color: tint });
+        }
+    }
+    let row = n + 1;
+    for j in 0..n {
+        for i in 0..n {
+            let a = base + (j * row + i) as u32;
+            mesh.add_triangle(a, a + 1, a + row as u32 + 1);
+            mesh.add_triangle(a, a + row as u32 + 1, a + row as u32);
+        }
+    }
+}
+
+struct Tile {
+    tex: TextureHandle,
+    ids: Vec<i32>,
+    used: u64,
+}
+
+type TileKey = (World, i32, i32, i32);
+
+// ---------- seed map page ----------
+
+pub struct SeedMap {
+    pub seed_text: String,
+    /// Minecraft version id the map follows ("" = newest supported).
+    pub version: String,
+    dim: i32,
+    cx: f64,
+    cz: f64,
+    zoom: f32,
+    yaw: f32,
+    show_structs: bool,
+    /// Player position and dimension of the loaded world.
+    marker: Option<([f64; 3], i32)>,
+    source: String,
+    pool: Arc<Pool>,
+    tiles: HashMap<TileKey, Tile>,
+    structs: HashMap<(World, i32, i32), Vec<(Structure, i32, i32)>>,
+    terrain: Option<Terrain>,
+    spawn: HashMap<World, (i32, i32)>,
+    frame: u64,
+    goto_x: String,
+    goto_z: String,
+    pick_inst: Option<String>,
+    worlds: Vec<WorldInfo>,
+}
+
+impl Default for SeedMap {
+    fn default() -> Self {
+        SeedMap {
+            seed_text: String::new(),
+            version: String::new(),
+            dim: seedgen::OVERWORLD,
+            cx: 0.0,
+            cz: 0.0,
+            zoom: 0.25,
+            yaw: 0.0,
+            show_structs: true,
+            marker: None,
+            source: String::new(),
+            pool: Pool::start(),
+            tiles: HashMap::new(),
+            structs: HashMap::new(),
+            terrain: None,
+            spawn: HashMap::new(),
+            frame: 0,
+            goto_x: String::new(),
+            goto_z: String::new(),
+            pick_inst: None,
+            worlds: Vec::new(),
+        }
+    }
+}
+
+impl SeedMap {
+    fn world(&self) -> World {
+        let mc = if self.version.is_empty() { seedgen::newest() } else { seedgen::mc_for(&self.version) };
+        World { mc, seed: seedgen::seed_from_text(&self.seed_text), dim: self.dim }
+    }
+
+    /// Opens a world save: its seed, the version that saved it (or the instance's), and the player's position.
+    pub fn open_world(&mut self, w: &WorldInfo, instance_version: &str) {
+        if let Some(seed) = w.seed {
+            self.seed_text = seed.to_string();
+        }
+        self.version = w.version.clone().unwrap_or_else(|| instance_version.to_string());
+        self.marker = w.player;
+        self.source = w.name.clone();
+        match w.player {
+            Some((p, d)) => {
+                self.dim = d;
+                self.cx = p[0];
+                self.cz = p[2];
+                self.zoom = 0.5;
+            }
+            None => {
+                self.dim = seedgen::OVERWORLD;
+                self.cx = 0.0;
+                self.cz = 0.0;
+            }
+        }
+    }
+
+    fn apply_done(&mut self, ctx: &egui::Context) {
+        let done: Vec<Done> = std::mem::take(&mut *self.pool.done.lock().unwrap());
+        for d in done {
+            match d {
+                Done::Tile { w, scale, tx, tz, ids } => {
+                    let tex = ctx.load_texture(format!("seedtile-{}-{}-{scale}-{tx}-{tz}", w.seed, w.dim), tile_image(&ids, TILE as usize), TextureOptions::NEAREST);
+                    self.tiles.insert((w, scale, tx, tz), Tile { tex, ids, used: self.frame });
+                }
+                Done::Structs { w, sx, sz, list } => {
+                    self.structs.insert((w, sx, sz), list);
+                }
+                Done::Terrain(t) => {
+                    if t.w == self.world() {
+                        self.terrain = Some(t);
+                    }
+                }
+                Done::Spawn { w, pos } => {
+                    self.spawn.insert(w, pos);
+                }
+            }
+        }
+        // keep texture memory bounded
+        if self.tiles.len() > 600 {
+            let mut v: Vec<(TileKey, u64)> = self.tiles.iter().map(|(k, t)| (*k, t.used)).collect();
+            v.sort_by_key(|(_, u)| *u);
+            for (k, _) in v.into_iter().take(200) {
+                self.tiles.remove(&k);
+            }
+        }
+        if self.structs.len() > 400 {
+            self.structs.clear();
+        }
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, ctx: &egui::Context, instances: &[store::Instance], versions: &[String]) {
+        *self.pool.ctx.lock().unwrap() = Some(ctx.clone());
+        self.frame += 1;
+        self.apply_done(ctx);
+        self.controls(ui, instances, versions);
+        ui.add_space(10.0);
+        let h = (ui.available_height() - 96.0).max(260.0);
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
+        self.map(ui, ctx, rect, &resp);
+    }
+
+    fn controls(&mut self, ui: &mut Ui, instances: &[store::Instance], versions: &[String]) {
+        ui.horizontal(|ui| {
+            ui.heading("Seed Map");
+            if !self.source.is_empty() {
+                ui.label(RichTextExt::muted(format!("  •  {}", self.source)));
+            }
+        });
+        ui.add_space(8.0);
+        let mut load: Option<usize> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
+            ui.label("Seed");
+            if ui.add(egui::TextEdit::singleline(&mut self.seed_text).hint_text("number or text").desired_width(190.0)).changed() {
+                self.source.clear();
+                self.marker = None;
+            }
+            let shown = if self.version.is_empty() { "Latest".to_string() } else { self.version.clone() };
+            egui::ComboBox::from_id_salt("seedmap_version").selected_text(shown).height(320.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.version, String::new(), "Latest");
+                for v in versions {
+                    ui.selectable_value(&mut self.version, v.clone(), v.as_str());
+                }
+            });
+            for d in [seedgen::OVERWORLD, seedgen::NETHER, seedgen::END] {
+                if ui.selectable_label(self.dim == d, dim_label(d)).clicked() {
+                    self.dim = d;
+                }
+            }
+            ui.separator();
+            let inst_name = self
+                .pick_inst
+                .as_ref()
+                .and_then(|id| instances.iter().find(|i| &i.id == id))
+                .map(|i| i.name.clone())
+                .unwrap_or_else(|| "From instance…".into());
+            let mut picked = None;
+            egui::ComboBox::from_id_salt("seedmap_inst").selected_text(inst_name).show_ui(ui, |ui| {
+                for i in instances {
+                    if ui.selectable_label(self.pick_inst.as_deref() == Some(i.id.as_str()), i.name.as_str()).clicked() {
+                        picked = Some(i.id.clone());
+                    }
+                }
+            });
+            if let Some(id) = picked {
+                self.worlds = nbt::instance_worlds(&store::instance_dir(&id));
+                self.pick_inst = Some(id);
+            }
+            if self.pick_inst.is_some() {
+                egui::ComboBox::from_id_salt("seedmap_world").selected_text(if self.worlds.is_empty() { "No worlds" } else { "World…" }).show_ui(ui, |ui| {
+                    for (i, w) in self.worlds.iter().enumerate() {
+                        let ver = w.version.clone().unwrap_or_default();
+                        if ui.selectable_label(false, format!("{}  {}", w.name, ver)).clicked() {
+                            load = Some(i);
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            ui.checkbox(&mut self.show_structs, "Structures");
+        });
+        if let Some(i) = load {
+            let w = self.worlds[i].clone();
+            let iv = self.pick_inst.as_ref().and_then(|id| instances.iter().find(|x| &x.id == id)).map(|x| x.version.clone()).unwrap_or_default();
+            self.open_world(&w, &iv);
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            ui.label("X");
+            ui.add(egui::TextEdit::singleline(&mut self.goto_x).desired_width(80.0));
+            ui.label("Z");
+            ui.add(egui::TextEdit::singleline(&mut self.goto_z).desired_width(80.0));
+            if theme::button(ui, "Go", theme::BtnKind::Soft, true, vec2(0.0, 26.0), 13.0).clicked() {
+                if let (Ok(x), Ok(z)) = (self.goto_x.trim().parse::<f64>(), self.goto_z.trim().parse::<f64>()) {
+                    self.cx = x;
+                    self.cz = z;
+                }
+            }
+            if theme::button(ui, "Spawn", theme::BtnKind::Soft, true, vec2(0.0, 26.0), 13.0).clicked() {
+                let w = self.world();
+                let (x, z) = self.spawn.get(&World { dim: seedgen::OVERWORLD, ..w }).copied().unwrap_or((0, 0));
+                self.dim = seedgen::OVERWORLD;
+                self.cx = x as f64;
+                self.cz = z as f64;
+            }
+            if let Some((p, d)) = self.marker {
+                if theme::button(ui, "Player", theme::BtnKind::Soft, true, vec2(0.0, 26.0), 13.0).clicked() {
+                    self.dim = d;
+                    self.cx = p[0];
+                    self.cz = p[2];
+                }
+            }
+            ui.label(RichTextExt::muted(format!(
+                "  {}  •  scroll to zoom, drag to move{}",
+                dim_label(self.dim),
+                if self.zoom >= ZOOM_3D { ", right-drag to rotate" } else { ", zoom in for 3D" }
+            )));
+        });
+    }
+
+    fn map(&mut self, ui: &mut Ui, ctx: &egui::Context, rect: Rect, resp: &egui::Response) {
+        let w = self.world();
+        // ----- input -----
+        let tilt_target = if self.zoom >= ZOOM_3D { 1.0 } else { 0.0 };
+        let tilt = ctx.animate_value_with_time(resp.id.with("tilt"), tilt_target, 0.45);
+        if tilt_target == 0.0 {
+            self.yaw *= 0.8;
+            if self.yaw.abs() < 0.002 {
+                self.yaw = 0.0;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        let h0_target = self.terrain.as_ref().filter(|t| t.w == w).and_then(|t| t.height_at(self.cx, self.cz)).unwrap_or(SEA);
+        let h0 = ctx.animate_value_with_time(resp.id.with("h0"), h0_target, 0.3);
+        let cam = Cam::new(rect, self.cx, self.cz, self.zoom, self.yaw, tilt, h0);
+        if resp.dragged_by(egui::PointerButton::Secondary) && tilt > 0.5 {
+            self.yaw += resp.drag_delta().x * 0.008;
+        } else if resp.dragged() {
+            let d = resp.drag_delta() / self.zoom;
+            let dz = d.y / cam.sp.max(0.3);
+            self.cx -= (d.x * cam.cy + dz * cam.sy) as f64;
+            self.cz -= (-d.x * cam.sy + dz * cam.cy) as f64;
+        }
+        if resp.hovered() {
+            let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
+            let f = (scroll * 0.0025).exp() * pinch;
+            if (f - 1.0).abs() > 1e-4 {
+                let old = self.zoom;
+                self.zoom = (self.zoom * f).clamp(ZOOM_MIN, ZOOM_MAX);
+                // keep the point under the cursor fixed while the map is flat
+                if let (Some(p), true) = (resp.hover_pos(), tilt < 0.05) {
+                    let (bx, bz) = cam.unproj(p);
+                    let k = (old / self.zoom) as f64;
+                    self.cx = bx + (self.cx - bx) * k;
+                    self.cz = bz + (self.cz - bz) * k;
+                }
+            }
+        }
+        if resp.double_clicked() {
+            self.zoom = (self.zoom * 2.0).min(ZOOM_MAX);
+        }
+        let cam = Cam::new(rect, self.cx, self.cz, self.zoom, self.yaw, tilt, h0);
+
+        // ----- background -----
+        let p = ui.painter().with_clip_rect(rect);
+        let rr = CornerRadius::same(14);
+        p.rect_filled(rect, rr, col_bg());
+
+        // ----- visible area & jobs -----
+        let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+        let pts: Vec<(f64, f64)> = corners.iter().map(|c| cam.unproj(*c)).collect();
+        let grow = 1.0 + 1.2 * tilt as f64;
+        let (mut x0, mut x1, mut z0, mut z1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for (x, z) in &pts {
+            let (x, z) = (self.cx + (x - self.cx) * grow, self.cz + (z - self.cz) * grow);
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            z0 = z0.min(z);
+            z1 = z1.max(z);
+        }
+        let bpp = 1.0 / self.zoom;
+        let mut si = SCALES.iter().position(|s| *s as f32 >= bpp * 0.75).unwrap_or(SCALES.len() - 1);
+        let tiles_for = |s: i32| {
+            let span = (s * TILE) as f64;
+            ((x0 / span).floor() as i32, (x1 / span).floor() as i32, (z0 / span).floor() as i32, (z1 / span).floor() as i32)
+        };
+        while si + 1 < SCALES.len() {
+            let (a, b, c, d) = tiles_for(SCALES[si]);
+            if ((b - a + 1) * (d - c + 1)) as usize <= 140 {
+                break;
+            }
+            si += 1;
+        }
+        let scale = SCALES[si];
+        let (tx0, tx1, tz0, tz1) = tiles_for(scale);
+        let mut jobs: Vec<(f64, Job)> = Vec::new();
+        let span = (scale * TILE) as f64;
+        let mut mesh_by_tex: HashMap<TextureId, Mesh> = HashMap::new();
+        let dim_tint = Color32::from_gray((255.0 * (1.0 - 0.25 * tilt)) as u8);
+        for tz in tz0..=tz1 {
+            for tx in tx0..=tx1 {
+                let (bx0, bz0) = (tx as f64 * span, tz as f64 * span);
+                let key = (w, scale, tx, tz);
+                let found = if let Some(t) = self.tiles.get_mut(&key) {
+                    t.used = self.frame;
+                    Some((t.tex.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))))
+                } else {
+                    let d = (bx0 + span / 2.0 - self.cx).hypot(bz0 + span / 2.0 - self.cz);
+                    jobs.push((d, Job::Tile { w, scale, tx, tz }));
+                    // coarser tile as a placeholder
+                    SCALES[si + 1..].iter().find_map(|&s2| {
+                        let k = s2 / scale;
+                        let t = self.tiles.get(&(w, s2, tx.div_euclid(k), tz.div_euclid(k)))?;
+                        let (ox, oz) = (tx.rem_euclid(k) as f32 / k as f32, tz.rem_euclid(k) as f32 / k as f32);
+                        Some((t.tex.id(), Rect::from_min_size(pos2(ox, oz), vec2(1.0 / k as f32, 1.0 / k as f32))))
+                    })
+                };
+                if let Some((tex, uv)) = found {
+                    let m = mesh_by_tex.entry(tex).or_insert_with(|| Mesh::with_texture(tex));
+                    plane_quad(m, &cam, bx0, bz0, bx0 + span, bz0 + span, uv, dim_tint);
+                }
+            }
+        }
+        for (_, m) in mesh_by_tex {
+            p.add(Shape::mesh(m));
+        }
+
+        // ----- 3D terrain around the centre -----
+        if tilt_target > 0.0 || tilt > 0.0 {
+            let want = ((self.cx / 4.0).floor() as i32 - N3D / 2, (self.cz / 4.0).floor() as i32 - N3D / 2);
+            let ok = self.terrain.as_ref().map(|t| t.w == w && (t.cx - want.0).abs() < 12 && (t.cz - want.1).abs() < 12).unwrap_or(false);
+            if !ok && tilt_target > 0.0 {
+                let snap = |v: i32| v.div_euclid(8) * 8;
+                jobs.push((-1.0, Job::Terrain { w, cx: snap(want.0), cz: snap(want.1) }));
+            }
+            if tilt > 0.01 {
+                if let Some(t) = self.terrain.as_ref().filter(|t| t.w == w) {
+                    p.add(Shape::mesh(terrain_mesh(t, &cam, tilt)));
+                }
+            }
+        }
+
+        // ----- structures, spawn, player -----
+        if !self.spawn.contains_key(&World { dim: seedgen::OVERWORLD, ..w }) {
+            jobs.push((-2.0, Job::Spawn { w: World { dim: seedgen::OVERWORLD, ..w } }));
+        }
+        let height_at = |x: f64, z: f64| -> f32 {
+            if tilt <= 0.0 {
+                return h0;
+            }
+            self.terrain.as_ref().filter(|t| t.w == w).and_then(|t| t.height_at(x, z)).map(|h| h0 + (h - h0) * tilt).unwrap_or(h0)
+        };
+        let hover = resp.hover_pos();
+        let mut tip: Option<(Pos2, String)> = None;
+        if self.show_structs && bpp <= 24.0 {
+            let (sx0, sx1) = ((x0 / STILE as f64).floor() as i32, (x1 / STILE as f64).floor() as i32);
+            let (sz0, sz1) = ((z0 / STILE as f64).floor() as i32, (z1 / STILE as f64).floor() as i32);
+            if ((sx1 - sx0 + 1) * (sz1 - sz0 + 1)) <= 64 {
+                for sz in sz0..=sz1 {
+                    for sx in sx0..=sx1 {
+                        match self.structs.get(&(w, sx, sz)) {
+                            Some(list) => {
+                                for (s, x, z) in list {
+                                    let (sp, _) = cam.proj(*x as f64, height_at(*x as f64, *z as f64), *z as f64);
+                                    if !rect.expand(12.0).contains(sp) {
+                                        continue;
+                                    }
+                                    let [r, g, b] = s.color();
+                                    let col = Color32::from_rgb(r, g, b);
+                                    p.circle_filled(sp, 10.0, Color32::from_black_alpha(170));
+                                    p.circle_stroke(sp, 10.0, Stroke::new(1.5, col));
+                                    p.text(sp, Align2::CENTER_CENTER, s.glyph(), FontId::proportional(11.0), col);
+                                    if hover.map(|h| h.distance(sp) < 11.0).unwrap_or(false) {
+                                        tip = Some((sp, format!("{}  ({x}, {z})", s.label())));
+                                    }
+                                }
+                            }
+                            None => {
+                                let d = ((sx as f64 + 0.5) * STILE as f64 - self.cx).hypot((sz as f64 + 0.5) * STILE as f64 - self.cz);
+                                jobs.push((d * 0.5, Job::Structs { w, sx, sz }));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if w.dim == seedgen::OVERWORLD {
+            if let Some(&(x, z)) = self.spawn.get(&w) {
+                let (sp, _) = cam.proj(x as f64, height_at(x as f64, z as f64), z as f64);
+                p.circle_filled(sp, 9.0, Color32::from_rgb(255, 214, 102));
+                p.text(sp, Align2::CENTER_CENTER, "★", FontId::proportional(12.0), Color32::BLACK);
+                if hover.map(|h| h.distance(sp) < 10.0).unwrap_or(false) {
+                    tip = Some((sp, format!("World spawn  ({x}, {z})")));
+                }
+            }
+        }
+        if let Some((pp, d)) = self.marker.filter(|(_, d)| *d == w.dim) {
+            let _ = d;
+            let hy = if tilt > 0.0 { h0 + (pp[1] as f32 - h0) * tilt } else { h0 };
+            let (sp, _) = cam.proj(pp[0], hy, pp[2]);
+            player_marker(&p, sp, col_accent());
+            if hover.map(|h| h.distance(sp) < 12.0).unwrap_or(false) {
+                tip = Some((sp, format!("Last position  ({:.0}, {:.0}, {:.0})", pp[0], pp[1], pp[2])));
+            }
+        }
+
+        // ----- overlays -----
+        p.rect_stroke(rect, rr, Stroke::new(1.0, col_card_hover()), egui::StrokeKind::Inside);
+        let mut info = format!("Seed {}  •  {}  •  {}", w.seed, if self.version.is_empty() { "Latest" } else { &self.version }, dim_label(w.dim));
+        if let (Some(hp), true) = (hover, tilt < 0.05) {
+            let (bx, bz) = cam.unproj(hp);
+            info.push_str(&format!("  •  X {:.0}  Z {:.0}", bx, bz));
+            let (tx, tz) = ((bx / span).floor() as i32, (bz / span).floor() as i32);
+            if let Some(t) = self.tiles.get(&(w, scale, tx, tz)) {
+                let ix = ((bx - tx as f64 * span) / scale as f64) as usize;
+                let iz = ((bz - tz as f64 * span) / scale as f64) as usize;
+                if let Some(id) = t.ids.get(iz.min(TILE as usize - 1) * TILE as usize + ix.min(TILE as usize - 1)) {
+                    info.push_str(&format!("  •  {}", seedgen::biome_name(w.mc, *id)));
+                }
+            }
+        }
+        let g = p.layout_no_wrap(info, FontId::proportional(12.5), TEXT);
+        let bar = Rect::from_min_size(rect.left_bottom() + vec2(12.0, -12.0 - g.size().y - 12.0), g.size() + vec2(20.0, 12.0));
+        p.rect_filled(bar, CornerRadius::same(8), Color32::from_black_alpha(170));
+        p.galley(bar.min + vec2(10.0, 6.0), g, TEXT);
+        if tilt > 0.02 {
+            let t = p.layout_no_wrap("3D".into(), FontId::proportional(12.0), Color32::WHITE);
+            let r = Rect::from_min_size(rect.right_top() + vec2(-12.0 - t.size().x - 16.0, 12.0), t.size() + vec2(16.0, 8.0));
+            p.rect_filled(r, CornerRadius::same(6), col_accent().gamma_multiply(0.85 * tilt));
+            p.galley(r.min + vec2(8.0, 4.0), t, Color32::WHITE);
+        }
+        if let Some((at, text)) = tip {
+            let g = p.layout_no_wrap(text, FontId::proportional(12.5), TEXT);
+            let r = Rect::from_min_size(at + vec2(14.0, -g.size().y - 18.0), g.size() + vec2(16.0, 10.0));
+            p.rect_filled(r, CornerRadius::same(6), col_card());
+            p.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, col_card_hover()), egui::StrokeKind::Inside);
+            p.galley(r.min + vec2(8.0, 5.0), g, TEXT);
+        }
+        if resp.hovered() {
+            ctx.set_cursor_icon(if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
+        }
+
+        jobs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let pending = !jobs.is_empty();
+        self.pool.set_queue(jobs.into_iter().map(|(_, j)| j).collect());
+        if pending {
+            ctx.request_repaint_after(std::time::Duration::from_millis(120));
+        }
+    }
+}
+
+fn player_marker(p: &egui::Painter, at: Pos2, col: Color32) {
+    for i in 1..=4 {
+        p.circle_filled(at, 8.0 + i as f32 * 3.0, col.gamma_multiply(0.08));
+    }
+    p.circle_filled(at, 8.0, Color32::WHITE);
+    p.circle_filled(at, 5.5, col);
+}
+
+/// Shaded, perspective-projected height mesh of the patch; quads sorted far-to-near (painter's algorithm)
+/// and faded out towards the edges so it blends into the flat map.
+fn terrain_mesh(t: &Terrain, cam: &Cam, tilt: f32) -> Mesh {
+    let n = N3D as usize;
+    let flat = vec![SEA; n * n];
+    let hs = t.h.as_ref().unwrap_or(&flat);
+    let ht = |x: usize, z: usize| -> f32 {
+        let h = hs[z * n + x].max(SEA - 1.0);
+        cam.h0 + (h - cam.h0) * tilt
+    };
+    let light = {
+        let l = [-0.45f32, 0.8, -0.4];
+        let m = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
+        [l[0] / m, l[1] / m, l[2] / m]
+    };
+    let half = (n as f32 - 1.0) / 2.0;
+    let mut quads: Vec<(f32, [Pos2; 4], Color32)> = Vec::with_capacity((n - 1) * (n - 1));
+    for z in 0..n - 1 {
+        for x in 0..n - 1 {
+            let corner = |dx: usize, dz: usize| {
+                let (xx, zz) = (x + dx, z + dz);
+                let bx = (t.cx + xx as i32) as f64 * 4.0 + 2.0;
+                let bz = (t.cz + zz as i32) as f64 * 4.0 + 2.0;
+                cam.proj(bx, ht(xx, zz), bz)
+            };
+            let (a, da) = corner(0, 0);
+            let (b, db) = corner(1, 0);
+            let (c, dc) = corner(1, 1);
+            let (d, dd) = corner(0, 1);
+            let gx = (ht(x + 1, z) - ht(x, z) + ht(x + 1, z + 1) - ht(x, z + 1)) / 8.0;
+            let gz = (ht(x, z + 1) - ht(x, z) + ht(x + 1, z + 1) - ht(x + 1, z)) / 8.0;
+            let nm = (gx * gx + 1.0 + gz * gz).sqrt();
+            let dot = (-gx * light[0] + light[1] - gz * light[2]) / nm;
+            let mut col = biome_color(t.ids[z * n + x]);
+            let raw = hs[z * n + x];
+            if raw < SEA - 1.0 && t.h.is_some() {
+                // under water: deeper is darker blue
+                col = mix(col, Color32::from_rgb(30, 70, 160), ((SEA - raw) / 40.0).clamp(0.2, 0.8));
+            }
+            let lit = shade(col, 0.45 + 0.75 * dot.max(0.0));
+            // edge fade
+            let (fx, fz) = ((x as f32 - half).abs() / half, (z as f32 - half).abs() / half);
+            let e = fx.max(fz);
+            let alpha = (1.0 - ((e - 0.72) / 0.28).clamp(0.0, 1.0)) * tilt.min(1.0);
+            if alpha <= 0.01 {
+                continue;
+            }
+            let col = Color32::from_rgba_unmultiplied(lit.r(), lit.g(), lit.b(), (alpha * 255.0) as u8);
+            quads.push(((da + db + dc + dd) / 4.0, [a, b, c, d], col));
+        }
+    }
+    quads.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut m = Mesh::default();
+    for (_, q, col) in quads {
+        let i = m.vertices.len() as u32;
+        for p in q {
+            m.colored_vertex(p, col);
+        }
+        m.add_triangle(i, i + 1, i + 2);
+        m.add_triangle(i, i + 2, i + 3);
+    }
+    m
+}
+
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+/// Small helper so labels match the launcher's muted text.
+struct RichTextExt;
+impl RichTextExt {
+    fn muted(s: String) -> egui::RichText {
+        egui::RichText::new(s).color(MUTED)
+    }
+}
+
+// ---------- instance card thumbnails ----------
+
+const THUMB_W: usize = 200;
+const THUMB_H: usize = 84;
+/// Blocks per thumbnail pixel.
+const THUMB_SCALE: i32 = 4;
+
+struct ThumbOut {
+    stamp: i64,
+    img: Option<ColorImage>,
+    label: String,
+}
+
+#[derive(Default)]
+struct Thumb {
+    checked: Option<Instant>,
+    stamp: i64,
+    tex: Option<TextureHandle>,
+    label: String,
+    pending: Option<Arc<Mutex<Option<ThumbOut>>>>,
+}
+
+/// Map thumbnails of each instance's most recently played world, centred on the player's last position.
+#[derive(Default)]
+pub struct Thumbs {
+    map: HashMap<String, Thumb>,
+}
+
+fn render_thumb(inst_dir: std::path::PathBuf, inst_version: String, old_stamp: i64) -> ThumbOut {
+    let Some(w) = nbt::instance_worlds(&inst_dir).into_iter().next() else {
+        return ThumbOut { stamp: -1, img: None, label: String::new() };
+    };
+    if w.last_played == old_stamp {
+        return ThumbOut { stamp: old_stamp, img: None, label: String::new() };
+    }
+    let label = match w.player {
+        Some((p, d)) => format!("{} • {:.0}, {:.0}, {:.0}{}", w.name, p[0], p[1], p[2], if d != 0 { format!(" ({})", dim_label(d)) } else { String::new() }),
+        None => w.name.clone(),
+    };
+    let Some(seed) = w.seed else {
+        return ThumbOut { stamp: w.last_played, img: None, label };
+    };
+    let ver = w.version.clone().unwrap_or(inst_version);
+    let mc = seedgen::mc_for(&ver);
+    let (pos, dim) = w.player.map(|(p, d)| ((p[0], p[2]), d)).unwrap_or(((0.0, 0.0), 0));
+    let Some(g) = Gen::new(mc, seed, dim) else {
+        return ThumbOut { stamp: w.last_played, img: None, label };
+    };
+    let (cx, cz) = if w.player.is_none() && dim == 0 {
+        let s = g.spawn();
+        (s.0 as f64, s.1 as f64)
+    } else {
+        pos
+    };
+    let x = (cx / THUMB_SCALE as f64).floor() as i32 - THUMB_W as i32 / 2;
+    let z = (cz / THUMB_SCALE as f64).floor() as i32 - THUMB_H as i32 / 2;
+    let Some(ids) = g.biomes(THUMB_SCALE, x, z, THUMB_W as i32, THUMB_H as i32) else {
+        return ThumbOut { stamp: w.last_played, img: None, label };
+    };
+    // light hill shading where the version has a height model
+    let hs = if dim == 0 && seedgen::has_heights(mc) { g.heights(x, z, THUMB_W as i32, THUMB_H as i32) } else { None };
+    let mut rgb = Vec::with_capacity(ids.len() * 3);
+    for j in 0..THUMB_H {
+        for i in 0..THUMB_W {
+            let mut c = biome_color(ids[j * THUMB_W + i]);
+            if let Some(h) = &hs {
+                let at = |i: usize, j: usize| h[j.min(THUMB_H - 1) * THUMB_W + i.min(THUMB_W - 1)].max(SEA);
+                let d = at(i, j) - at(i + 1, j + 1);
+                c = shade(c, (1.0 + d * 0.05).clamp(0.7, 1.25));
+            }
+            rgb.extend_from_slice(&[c.r(), c.g(), c.b()]);
+        }
+    }
+    ThumbOut { stamp: w.last_played, img: Some(ColorImage::from_rgb([THUMB_W, THUMB_H], &rgb)), label }
+}
+
+impl Thumbs {
+    /// Paints the thumbnail of an instance into `rect` (top part of its card). Returns false when the
+    /// instance has no played world yet, so the card can draw its normal artwork instead.
+    pub fn paint(&mut self, ui: &Ui, rect: Rect, inst: &store::Instance, radius: u8) -> bool {
+        let ctx = ui.ctx().clone();
+        let t = self.map.entry(inst.id.clone()).or_default();
+        if let Some(slot) = &t.pending {
+            if let Some(out) = slot.lock().unwrap().take() {
+                if out.stamp != t.stamp || out.img.is_some() {
+                    t.stamp = out.stamp;
+                    t.label = out.label;
+                    t.tex = out.img.map(|img| ctx.load_texture(format!("thumb-{}", inst.id), img, TextureOptions::NEAREST));
+                }
+                t.pending = None;
+            }
+        }
+        let stale = t.checked.map(|c| c.elapsed().as_secs() >= 20).unwrap_or(true);
+        if stale && t.pending.is_none() {
+            t.checked = Some(Instant::now());
+            let slot = Arc::new(Mutex::new(None));
+            t.pending = Some(slot.clone());
+            let (dir, ver, old) = (store::instance_dir(&inst.id), inst.version.clone(), t.stamp);
+            std::thread::spawn(move || {
+                let out = render_thumb(dir, ver, old);
+                *slot.lock().unwrap() = Some(out);
+                ctx.request_repaint();
+            });
+        }
+        let Some(tex) = &t.tex else {
+            return false;
+        };
+        let p = ui.painter();
+        let r = radius;
+        let cr = CornerRadius { nw: r, ne: r, sw: 0, se: 0 };
+        // crop the texture to the rect's aspect ratio
+        let (ta, ra) = (THUMB_W as f32 / THUMB_H as f32, rect.width() / rect.height());
+        let uv = if ra > ta {
+            let h = ta / ra;
+            Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+        } else {
+            let w = ra / ta;
+            Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
+        };
+        p.add(egui::epaint::RectShape::filled(rect, cr, Color32::WHITE).with_texture(tex.id(), uv));
+        // fade into the card body
+        let mut m = Mesh::default();
+        let (a, b) = (Color32::TRANSPARENT, col_card().gamma_multiply(0.9));
+        let fr = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 26.0), rect.max);
+        for (pos, c) in [(fr.left_top(), a), (fr.right_top(), a), (fr.right_bottom(), b), (fr.left_bottom(), b)] {
+            m.colored_vertex(pos, c);
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        p.add(Shape::mesh(m));
+        player_marker(p, rect.center(), col_accent());
+        if !t.label.is_empty() {
+            let g = p.layout_no_wrap(t.label.clone(), FontId::proportional(11.0), Color32::WHITE);
+            let lr = Rect::from_min_size(rect.left_top() + vec2(8.0, 8.0), g.size() + vec2(12.0, 6.0));
+            if lr.right() < rect.right() - 4.0 {
+                p.rect_filled(lr, CornerRadius::same(6), Color32::from_black_alpha(160));
+                p.galley(lr.min + vec2(6.0, 3.0), g, Color32::WHITE);
+            }
+        }
+        true
+    }
+}

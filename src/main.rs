@@ -17,6 +17,9 @@ mod modrinth;
 mod player;
 mod modpack;
 mod mojang;
+mod nbt;
+mod seedgen;
+mod seedmap;
 mod runtime;
 mod skins;
 mod skinview;
@@ -55,6 +58,7 @@ enum View {
     Instances,
     Project,
     Instance(String),
+    SeedMap,
 }
 
 const PER_PAGE: usize = 10;
@@ -150,6 +154,8 @@ struct App {
     /// Instance chosen in the dock selector and whether its menu is open.
     dock_inst: Option<String>,
     dock_menu: bool,
+    seedmap: seedmap::SeedMap,
+    thumbs: seedmap::Thumbs,
 }
 
 fn main() -> eframe::Result<()> {
@@ -711,6 +717,8 @@ impl App {
             last_view: View::Home,
             dock_inst: None,
             dock_menu: false,
+            seedmap: seedmap::SeedMap::default(),
+            thumbs: seedmap::Thumbs::default(),
         }
     }
 
@@ -1208,6 +1216,7 @@ impl App {
             View::Discover => "Discover".into(),
             View::Skins => "Skins".into(),
             View::Instances => "Instances".into(),
+            View::SeedMap => "Seed Map".into(),
             View::Project => self.proj.as_ref().map(|(h, _)| h.lock().unwrap().title.clone()).unwrap_or_else(|| "Project".into()),
             View::Instance(id) => self.instances.iter().find(|i| &i.id == id).map(|i| i.name.clone()).unwrap_or_else(|| "Instance".into()),
         }
@@ -1402,9 +1411,10 @@ impl App {
         let active_of = |v: &View| match v {
             View::Discover => matches!(self.view, View::Discover | View::Project),
             View::Home => self.view == View::Home,
+            View::SeedMap => self.view == View::SeedMap,
             _ => matches!(self.view, View::Instances | View::Instance(_)),
         };
-        let acts = [active_of(&View::Discover), active_of(&View::Home), active_of(&View::Instances)];
+        let acts = [active_of(&View::Discover), active_of(&View::Home), active_of(&View::Instances), active_of(&View::SeedMap)];
         // Floating dock (no panel): the whole button cluster is centred horizontally near the bottom.
         let sc = ctx.content_rect();
         if theme::dock_variant() == 1 {
@@ -1498,7 +1508,8 @@ impl App {
                         let rh = Rect::from_min_size(egui::pos2(x, cy - 26.0), vec2(84.0, 52.0));
                         let rd = Rect::from_min_size(egui::pos2(x + 84.0 + 6.0, cy - 26.0), vec2(120.0, 52.0));
                         let ri = Rect::from_min_size(egui::pos2(x + 84.0 + 6.0 + 120.0 + 24.0 + 12.0, cy - 26.0), vec2(100.0, 52.0));
-                        dock_highlight(ui, &[(rh, acts[1]), (rd, acts[0]), (ri, acts[2])]);
+                        let rs = Rect::from_min_size(egui::pos2(ri.right() + 6.0, cy - 26.0), vec2(110.0, 52.0));
+                        dock_highlight(ui, &[(rh, acts[1]), (rd, acts[0]), (ri, acts[2]), (rs, acts[3])]);
                     }
                     for (icon, label, active, v, w, gap) in [
                         ("🏠", "Home", acts[1], View::Home, 84.0, 6.0),
@@ -1516,24 +1527,31 @@ impl App {
                     if dock_btn(ui, r, "📦", "Instance", acts[2]).clicked() {
                         goto = Some(View::Instances);
                     }
+                    let r = Rect::from_min_size(egui::pos2(x + 100.0 + 6.0, cy - 26.0), vec2(110.0, 52.0));
+                    if dock_btn(ui, r, "🗺", "Seed Map", acts[3]).clicked() {
+                        goto = Some(View::SeedMap);
+                    }
                 });
         } else {
         egui::Area::new(egui::Id::new("dock_area"))
             .order(Order::Foreground)
-            .fixed_pos(egui::pos2(sc.center().x - 391.0, sc.bottom() - 62.0 - 44.0))
+            .fixed_pos(egui::pos2(sc.center().x - 391.0 - 63.0, sc.bottom() - 62.0 - 44.0))
             .show(ctx, |ui| {
-                let c = egui::pos2(sc.center().x, sc.bottom() - 62.0);
+                // cluster shifted left by half of the Seed Map button so it stays centred
+                let c = egui::pos2(sc.center().x - 63.0, sc.bottom() - 62.0);
                 let home = Rect::from_center_size(c, vec2(130.0, 88.0));
                 let br = Rect::from_center_size(egui::pos2(home.left() - 12.0 - 38.0, c.y), vec2(76.0, 58.0));
                 let sr = Rect::from_center_size(egui::pos2(br.left() - 8.0 - 115.0, c.y), vec2(230.0, 58.0));
                 let disc = Rect::from_center_size(egui::pos2(home.right() + 12.0 + 60.0, c.y), vec2(120.0, 66.0));
                 let inst = Rect::from_center_size(egui::pos2(disc.right() + 6.0 + 60.0, c.y), vec2(120.0, 66.0));
+                let seed = Rect::from_center_size(egui::pos2(inst.right() + 6.0 + 60.0, c.y), vec2(120.0, 66.0));
                 sel_rect = sr;
-                dock_highlight(ui, &[(disc, acts[0]), (home, acts[1]), (inst, acts[2])]);
+                dock_highlight(ui, &[(disc, acts[0]), (home, acts[1]), (inst, acts[2]), (seed, acts[3])]);
                 for (icon, label, active, v, rect) in [
                     ("🔍", "Discover", acts[0], View::Discover, disc),
                     ("🏠", "Home", acts[1], View::Home, home),
                     ("📦", "Instance", acts[2], View::Instances, inst),
+                    ("🗺", "Seed Map", acts[3], View::SeedMap, seed),
                 ] {
                     if dock_btn(ui, rect, icon, label, active).clicked() {
                         goto = Some(v);
@@ -1700,12 +1718,22 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
                 for inst in &self.instances {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(cw, 104.0), Sense::click());
+                    const THUMB: f32 = 118.0;
+                    let (full, resp) = ui.allocate_exact_size(vec2(cw, 104.0 + THUMB), Sense::click());
                     let rr = CornerRadius::same(14);
                     let hov = resp.hovered();
                     let t = tile_color(&inst.name);
-                    theme::tile_bg(ui, rect, 14.0, mix(col_card(), t, if hov { 0.30 } else { 0.17 }), mix(col_card(), Color32::BLACK, 0.25));
-                    ui.painter().rect_stroke(rect, rr, Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }), egui::StrokeKind::Inside);
+                    theme::tile_bg(ui, full, 14.0, mix(col_card(), t, if hov { 0.30 } else { 0.17 }), mix(col_card(), Color32::BLACK, 0.25));
+                    // top: map of the last played world around the player's last position
+                    let top = Rect::from_min_size(full.min, vec2(cw, THUMB));
+                    if !self.thumbs.paint(ui, top, inst, 14) {
+                        let p = ui.painter();
+                        p.rect_filled(top, CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 }, Color32::from_black_alpha(40));
+                        p.text(top.center(), Align2::CENTER_CENTER, "🗺  No world played yet", FontId::proportional(12.5), MUTED);
+                    }
+                    ui.painter().line_segment([top.left_bottom(), top.right_bottom()], Stroke::new(1.0, col_card_hover()));
+                    ui.painter().rect_stroke(full, rr, Stroke::new(1.0, if hov { col_accent_dim() } else { col_card_hover() }), egui::StrokeKind::Inside);
+                    let rect = Rect::from_min_max(egui::pos2(full.left(), top.bottom()), full.max);
                     let p = ui.painter();
                     draw_tile(p, Rect::from_min_size(rect.min + vec2(20.0, 20.0), vec2(64.0, 64.0)), &inst.name);
                     p.text(
@@ -1747,6 +1775,7 @@ impl App {
             return;
         };
         let (mut play, mut settings, mut stop, mut update_pack) = (false, false, false, false);
+        let mut open_map: Option<nbt::WorldInfo> = None;
         let is_running = self.running.lock().unwrap().contains_key(id);
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(60.0, 60.0), Sense::hover());
@@ -1876,9 +1905,35 @@ impl App {
                         ui.label(RichText::new("No worlds yet.").color(MUTED));
                     });
                 }
+                let infos = nbt::instance_worlds(&store::instance_dir(&inst.id));
                 for w in worlds {
+                    let info = infos.iter().find(|i| i.folder.file_name().map(|n| n.to_string_lossy() == w.as_str()).unwrap_or(false));
                     card(ui, |ui| {
-                        ui.label(w);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(w.as_str());
+                                if let Some(i) = info {
+                                    let mut sub = Vec::new();
+                                    if let Some(seed) = i.seed {
+                                        sub.push(format!("Seed {seed}"));
+                                    }
+                                    if let Some(v) = &i.version {
+                                        sub.push(v.clone());
+                                    }
+                                    if let Some((p, _)) = i.player {
+                                        sub.push(format!("Last at {:.0}, {:.0}, {:.0}", p[0], p[1], p[2]));
+                                    }
+                                    ui.label(RichText::new(sub.join("  •  ")).color(MUTED).size(12.5));
+                                }
+                            });
+                            if let Some(i) = info.filter(|i| i.seed.is_some()) {
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if theme::button(ui, "🗺 Open in Seed Map", theme::BtnKind::Soft, true, vec2(0.0, 30.0), 13.0).clicked() {
+                                        open_map = Some(i.clone());
+                                    }
+                                });
+                            }
+                        });
                     });
                 }
             }
@@ -1907,6 +1962,10 @@ impl App {
         }
         if settings {
             self.settings_open = true;
+        }
+        if let Some(w) = open_map {
+            self.seedmap.open_world(&w, &inst.version);
+            self.view = View::SeedMap;
         }
     }
 
@@ -2609,7 +2668,7 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         let fresh: Vec<store::Instance> = std::mem::take(&mut *self.pending.lock().unwrap());
         if !fresh.is_empty() {
@@ -2641,6 +2700,13 @@ impl eframe::App for App {
                 View::Instances => self.instances_page(ui),
                 View::Project => self.project_page(ui, ctx),
                 View::Instance(id) => self.instance_page(ui, ctx, &id),
+                View::SeedMap => {
+                    let versions: Vec<String> = match &*self.manifest.lock().unwrap() {
+                        Some(Ok(l)) => l.iter().filter(|v| v.kind == "release").map(|v| v.id.clone()).collect(),
+                        _ => Vec::new(),
+                    };
+                    self.seedmap.ui(ui, ctx, &self.instances, &versions);
+                }
             });
         if !theme::glass() && theme::dock_variant() == 0 && !matches!(self.view, View::Home | View::Skins) {
             bottom_fade(ctx);
@@ -2654,6 +2720,8 @@ impl eframe::App for App {
         self.skins.dialog(ctx, &self.account);
         self.downloads_popup(ctx);
         updater::window(ctx, &self.update, &mut self.update_dismissed);
+        // inline video player follows its card (or hides) after the whole UI is laid out
+        player::sync(frame, ctx);
         if self.view != self.last_view {
             ctx.request_repaint();
         }

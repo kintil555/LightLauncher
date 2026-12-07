@@ -269,25 +269,56 @@ fn video_card(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, url: &str) {
         Some(id) => format!("https://www.youtube.com/watch?v={id}"),
         None => url.to_string(),
     };
+    let key = yt.clone().unwrap_or_else(|| url.to_string());
+    let w = ui.available_width().min(640.0);
+    let size = vec2(w, w * 9.0 / 16.0);
+    if crate::player::inline_active().as_deref() == Some(key.as_str()) {
+        // Playing inline: the WebView child sits exactly on this rect while it is fully visible.
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        ui.painter().rect_filled(rect, CornerRadius::same(10), Color32::BLACK);
+        let clip = ui.clip_rect();
+        let layer = ui.layer_id();
+        let uncovered = [rect.left_top(), rect.right_top(), rect.left_bottom(), rect.right_bottom(), rect.center()]
+            .iter()
+            .all(|p| ctx.layer_id_at(*p).map(|l| l == layer).unwrap_or(true));
+        if clip.contains_rect(rect) && uncovered {
+            crate::player::inline_place(&key, rect);
+        } else {
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Paused", FontId::proportional(14.0), MUTED);
+        }
+        ui.horizontal(|ui| {
+            if ui.small_button("✕ Close video").clicked() {
+                crate::player::inline_stop();
+            }
+            if ui.small_button("Open in browser").clicked() {
+                crate::player::inline_stop();
+                crate::store::open_url(&link);
+            }
+        });
+        return;
+    }
     let thumb = yt.as_ref().and_then(|id| icons.url_px(ctx, &format!("https://img.youtube.com/vi/{id}/mqdefault.jpg"), 640));
-    let w = ui.available_width().min(560.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, w * 9.0 / 16.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let hov = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(10), col_bg());
     if let Some(t) = &thumb {
-        p.add(egui::Shape::image(t.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE));
+        p.add(egui::epaint::RectShape::filled(rect, CornerRadius::same(10), Color32::WHITE).with_texture(t.id(), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))));
     }
+    p.rect_filled(rect, CornerRadius::same(10), Color32::from_black_alpha((60.0 * (1.0 - hov)) as u8));
     p.rect_stroke(rect, CornerRadius::same(10), Stroke::new(1.0, col_card_hover()), egui::StrokeKind::Inside);
     let c = rect.center();
-    p.circle_filled(c, 30.0, Color32::from_black_alpha(190));
-    p.text(c, Align2::CENTER_CENTER, "▶", FontId::proportional(26.0), Color32::WHITE);
-    let name = if yt.is_some() { "YouTube" } else { "video" };
-    p.text(rect.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, format!("Play {name} video"), FontId::proportional(13.0), Color32::WHITE);
+    if yt.is_some() {
+        // YouTube-style play button
+        let r = Rect::from_center_size(c, vec2(68.0, 48.0) * (1.0 + 0.08 * hov));
+        p.rect_filled(r, CornerRadius::same(14), if hov > 0.5 { Color32::from_rgb(255, 0, 0) } else { Color32::from_black_alpha(200) });
+        p.add(egui::Shape::convex_polygon(vec![c + vec2(-9.0, -11.0), c + vec2(13.0, 0.0), c + vec2(-9.0, 11.0)], Color32::WHITE, Stroke::NONE));
+    } else {
+        p.circle_filled(c, 30.0, Color32::from_black_alpha(190));
+        p.text(c, Align2::CENTER_CENTER, "▶", FontId::proportional(26.0), Color32::WHITE);
+    }
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        match &yt {
-            Some(id) => crate::player::play_youtube(id, "EmeraldLauncher – Video"),
-            None => crate::player::play(&link, "EmeraldLauncher – Video"),
-        }
+        crate::player::inline_play(&key, yt.as_deref(), &link);
     }
 }
 
