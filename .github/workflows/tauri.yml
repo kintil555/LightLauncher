@@ -1,0 +1,27 @@
+name: tauri
+on:
+  push:
+    branches: [main, migration]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install frontend deps
+        working-directory: ui
+        run: npm install
+      # beforeBuildCommand in tauri.conf.json builds ui/ (vue-tsc + vite); --no-bundle = plain exe, no installer yet
+      - name: Build Tauri app
+        working-directory: src-tauri
+        run: npm --prefix ../ui exec -- tauri build --no-bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lightlauncher-tauri-windows
+          path: target/release/lightlauncher-tauri.exe
+          if-no-files-found: error
