@@ -4,7 +4,6 @@ use crate::settings::{load, save, Settings};
 use crate::skinview::mix;
 use crate::{runtime, store, theme, theme::*};
 use eframe::egui::{self, vec2, Align, Button, Frame, Layout, Margin, ProgressBar, RichText, CornerRadius, ScrollArea, Stroke, Ui};
-use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
