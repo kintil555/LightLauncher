@@ -943,7 +943,8 @@ impl Thumbs {
             t.pending = Some(slot.clone());
             let (dir, ver, old) = (store::instance_dir(&inst.id), inst.version.clone(), t.stamp);
             std::thread::spawn(move || {
-                let out = render_thumb(dir, ver, old);
+                let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| render_thumb(dir, ver, old)))
+                    .unwrap_or(ThumbOut { stamp: old, img: None, label: String::new() });
                 *slot.lock().unwrap() = Some(out);
                 ctx.request_repaint();
             });
