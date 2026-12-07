@@ -361,6 +361,9 @@ pub struct SeedMap {
     goto_z: String,
     pick_inst: Option<String>,
     worlds: Vec<WorldInfo>,
+    /// Show the embedded WKD World Explorer instead of the native map.
+    wkd_on: bool,
+    wkd_url: String,
 }
 
 impl Default for SeedMap {
@@ -387,6 +390,8 @@ impl Default for SeedMap {
             goto_z: String::new(),
             pick_inst: None,
             worlds: Vec::new(),
+            wkd_on: false,
+            wkd_url: String::new(),
         }
     }
 }
@@ -459,10 +464,49 @@ impl SeedMap {
         self.frame += 1;
         self.apply_done(ctx);
         self.controls(ui, instances, versions);
-        ui.add_space(10.0);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            if crate::player::inline_supported() {
+                if ui.checkbox(&mut self.wkd_on, "WKD 3D viewer (accurate worldgen)").changed() && !self.wkd_on && crate::player::inline_active().as_deref() == Some("wkd") {
+                    crate::player::inline_stop();
+                }
+            } else if ui.button("Open in WKD").clicked() {
+                store::open_url(&self.wkd_link());
+            }
+            ui.hyperlink_to("Powered by wkd.gg", Self::WKD_HOME);
+        });
+        ui.add_space(6.0);
         let h = (ui.available_height() - 96.0).max(260.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
-        self.map(ui, ctx, rect, &resp);
+        if self.wkd_on && crate::player::inline_supported() {
+            self.wkd(ui, rect);
+        } else {
+            self.map(ui, ctx, rect, &resp);
+        }
+    }
+
+    const WKD_HOME: &'static str = "https://wkd.gg/minecraft/world-explorer/";
+
+    /// World Explorer link for the current seed, version and centre.
+    fn wkd_link(&self) -> String {
+        let mut u = format!("{}?seed={}&x={}&z={}", Self::WKD_HOME, seedgen::seed_from_text(&self.seed_text), self.cx.round() as i64, self.cz.round() as i64);
+        if !self.version.is_empty() {
+            u.push_str(&format!("&version={}", self.version));
+        }
+        u
+    }
+
+    /// Embedded wkd.gg World Explorer (WebView2 child that follows `rect`).
+    fn wkd(&mut self, ui: &mut Ui, rect: Rect) {
+        let url = self.wkd_link();
+        if self.wkd_url != url || crate::player::inline_active().as_deref() != Some("wkd") {
+            crate::player::inline_stop();
+            crate::player::inline_play("wkd", None, &url);
+            self.wkd_url = url;
+        }
+        ui.painter().rect_filled(rect, CornerRadius::same(8), col_card());
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Loading WKD World Explorer…", FontId::proportional(14.0), MUTED);
+        crate::player::inline_place("wkd", rect);
     }
 
     fn controls(&mut self, ui: &mut Ui, instances: &[store::Instance], versions: &[String]) {
