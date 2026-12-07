@@ -614,8 +614,13 @@ pub fn button(ui: &mut egui::Ui, text: &str, kind: BtnKind, enabled: bool, min: 
         BtnKind::Soft => TEXT,
     };
     let fg = if enabled { fg } else { fg.gamma_multiply(0.45) };
+    // A leading download / upload symbol is drawn as a vector icon (the emoji glyphs render inconsistently).
+    let (glyph, text) = split_glyph(text);
     let galley = ui.painter().layout_no_wrap(text.to_owned(), FontId::proportional(font), fg);
-    let size = vec2((galley.size().x + 28.0).max(min.x), min.y);
+    let icon_w = if glyph.is_some() { font * 1.05 } else { 0.0 };
+    let gap = if glyph.is_some() && !text.is_empty() { 7.0 } else { 0.0 };
+    let content_w = icon_w + gap + galley.size().x;
+    let size = vec2((content_w + 28.0).max(min.x), min.y);
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let t = ui.ctx().animate_bool_with_time(resp.id, enabled && resp.hovered(), 0.12);
     let radius = (size.y * 0.4).min(12.0);
@@ -637,11 +642,54 @@ pub fn button(ui: &mut egui::Ui, text: &str, kind: BtnKind, enabled: bool, min: 
             }
         }
     }
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, fg);
+    let x0 = rect.center().x - content_w / 2.0;
+    if let Some(g) = glyph {
+        paint_glyph(ui.painter(), egui::pos2(x0 + icon_w / 2.0, rect.center().y), icon_w * 0.5, g, fg);
+    }
+    if !text.is_empty() {
+        ui.painter().galley(egui::pos2(x0 + icon_w + gap, rect.center().y - galley.size().y / 2.0), galley, fg);
+    }
     if enabled {
         resp.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         resp
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Glyph {
+    Download,
+    Upload,
+}
+
+/// Splits a leading ⬇ / ⬆ / 📥 / 📤 symbol off a button label.
+fn split_glyph(text: &str) -> (Option<Glyph>, &str) {
+    for (g, pfx) in [(Glyph::Download, "⬇"), (Glyph::Download, "📥"), (Glyph::Upload, "⬆"), (Glyph::Upload, "📤")] {
+        if let Some(rest) = text.strip_prefix(pfx) {
+            return (Some(g), rest.trim_start_matches('\u{fe0f}').trim_start());
+        }
+    }
+    (None, text)
+}
+
+/// Download (arrow into a tray) or upload (arrow out of a tray) icon, `half` = half the icon size.
+pub fn paint_glyph(p: &egui::Painter, c: egui::Pos2, half: f32, g: Glyph, color: Color32) {
+    let s = egui::Stroke::new((half * 0.22).max(1.6), color);
+    let pt = |x: f32, y: f32| egui::pos2(c.x + x * half, c.y + y * half);
+    let line = |pts: Vec<egui::Pos2>| {
+        p.add(egui::Shape::line(pts, s));
+    };
+    // tray
+    line(vec![pt(-0.85, 0.15), pt(-0.85, 0.8), pt(0.85, 0.8), pt(0.85, 0.15)]);
+    match g {
+        Glyph::Download => {
+            line(vec![pt(0.0, -0.85), pt(0.0, 0.35)]);
+            line(vec![pt(-0.5, -0.15), pt(0.0, 0.35), pt(0.5, -0.15)]);
+        }
+        Glyph::Upload => {
+            line(vec![pt(0.0, 0.35), pt(0.0, -0.85)]);
+            line(vec![pt(-0.5, -0.35), pt(0.0, -0.85), pt(0.5, -0.35)]);
+        }
     }
 }
 

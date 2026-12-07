@@ -98,6 +98,33 @@ pub struct Info {
     pub updated: String,
     pub env: String,
     pub links: Vec<(String, String)>,
+    /// Raw `client_side` / `server_side` values (required, optional, unsupported).
+    pub client: String,
+    pub server: String,
+    pub donations: Vec<(String, String)>,
+    pub gallery: Vec<GalleryImage>,
+    /// (username, role)
+    pub members: Vec<(String, String)>,
+    pub versions: Vec<VersionRow>,
+}
+
+#[derive(Clone, Default)]
+pub struct GalleryImage {
+    pub url: String,
+    pub title: String,
+    pub desc: String,
+}
+
+/// One row of the project's version list (read-only overview).
+#[derive(Clone, Default)]
+pub struct VersionRow {
+    pub name: String,
+    pub number: String,
+    pub vtype: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub downloads: u64,
+    pub date: String,
 }
 
 pub fn project(id: &str) -> Result<Info, String> {
@@ -116,7 +143,71 @@ pub fn project(id: &str) -> Result<Info, String> {
         (Some(c), Some(s)) => format!("Client: {c}  •  Server: {s}"),
         _ => String::new(),
     };
+    let donations: Vec<(String, String)> = v["donation_urls"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| Some((d["platform"].as_str().unwrap_or("Donate").to_string(), d["url"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut gallery_raw: Vec<(bool, i64, GalleryImage)> = v["gallery"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|g| {
+                    let url = g["url"].as_str()?.to_string();
+                    Some((
+                        g["featured"].as_bool().unwrap_or(false),
+                        g["ordering"].as_i64().unwrap_or(0),
+                        GalleryImage {
+                            url,
+                            title: g["title"].as_str().unwrap_or("").to_string(),
+                            desc: g["description"].as_str().unwrap_or("").to_string(),
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    gallery_raw.sort_by_key(|(featured, ordering, _)| (!*featured, *ordering));
+    let gallery: Vec<GalleryImage> = gallery_raw.into_iter().map(|(_, _, g)| g).collect();
+    let members: Vec<(String, String)> = get(&format!("/project/{id}/members"), &[])
+        .ok()
+        .and_then(|m| {
+            m.as_array().map(|a| {
+                a.iter()
+                    .filter_map(|m| Some((m["user"]["username"].as_str()?.to_string(), m["role"].as_str().unwrap_or("").to_string())))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    let versions: Vec<VersionRow> = get(&format!("/project/{id}/version"), &[])
+        .ok()
+        .and_then(|m| {
+            m.as_array().map(|a| {
+                a.iter()
+                    .take(60)
+                    .map(|x| VersionRow {
+                        name: x["name"].as_str().unwrap_or("").to_string(),
+                        number: x["version_number"].as_str().unwrap_or("").to_string(),
+                        vtype: x["version_type"].as_str().unwrap_or("release").to_string(),
+                        game_versions: strings(&x["game_versions"]),
+                        loaders: strings(&x["loaders"]),
+                        downloads: x["downloads"].as_u64().unwrap_or(0),
+                        date: x["date_published"].as_str().unwrap_or("").chars().take(10).collect(),
+                    })
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
     Ok(Info {
+        client: v["client_side"].as_str().unwrap_or("").to_string(),
+        server: v["server_side"].as_str().unwrap_or("").to_string(),
+        donations,
+        gallery,
+        members,
+        versions,
         body: v["body"].as_str().unwrap_or("").to_string(),
         categories: cats,
         loaders: strings(&v["loaders"]),

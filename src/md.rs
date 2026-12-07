@@ -282,9 +282,9 @@ fn video_card(ui: &mut Ui, ctx: &egui::Context, icons: &Icons, url: &str) {
     p.circle_filled(c, 30.0, Color32::from_black_alpha(190));
     p.text(c, Align2::CENTER_CENTER, "▶", FontId::proportional(26.0), Color32::WHITE);
     let name = if yt.is_some() { "YouTube" } else { "video" };
-    p.text(rect.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, format!("Watch on {name}"), FontId::proportional(13.0), Color32::WHITE);
+    p.text(rect.left_bottom() + vec2(12.0, -10.0), Align2::LEFT_BOTTOM, format!("Play {name} video"), FontId::proportional(13.0), Color32::WHITE);
     if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-        ctx.open_url(egui::OpenUrl::new_tab(link));
+        crate::player::play(&link, "EmeraldLauncher – Video");
     }
 }
 

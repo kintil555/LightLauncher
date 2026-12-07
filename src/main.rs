@@ -14,6 +14,7 @@ mod jarmeta;
 mod loader;
 mod md;
 mod modrinth;
+mod player;
 mod modpack;
 mod mojang;
 mod runtime;
@@ -109,6 +110,8 @@ struct App {
     settings_open: bool,
     /// Selected tab of the instance settings window.
     inst_tab: u8,
+    /// Selected tab of the project (mod) page.
+    proj_tab: usize,
     logs: launch::Logs,
     running: launch::Running,
     auth: auth::AuthState,
@@ -672,6 +675,7 @@ impl App {
             loader_list: Arc::new(Mutex::new(None)),
             settings_open: false,
             inst_tab: 0,
+            proj_tab: 0,
             logs: Arc::new(Mutex::new(HashMap::new())),
             running: Arc::new(Mutex::new(HashMap::new())),
             auth: Arc::new(Mutex::new(auth::Auth::Idle)),
@@ -893,6 +897,7 @@ impl App {
             *s.lock().unwrap() = Some(r);
             c.request_repaint();
         });
+        self.proj_tab = 0;
         self.proj = Some((Arc::new(Mutex::new(h)), slot));
         self.proj_back = if self.view == View::Project { self.proj_back.clone() } else { self.view.clone() };
         self.view = View::Project;
@@ -929,11 +934,14 @@ impl App {
             *s2.lock().unwrap() = Some(res);
             c.request_repaint();
         });
+        self.proj_tab = 0;
         self.proj = Some((hit, slot));
         self.proj_back = if self.view == View::Project { self.proj_back.clone() } else { self.view.clone() };
         self.view = View::Project;
     }
 
+    /// Project (mod) page laid out like Modrinth: header with stats and categories, Description / Gallery /
+    /// Versions tabs on the left, Compatibility / Links / Creators / Details on the right.
     fn project_page(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         let Some((hit, slot)) = self.proj.clone() else {
             self.view = View::Discover;
@@ -945,37 +953,44 @@ impl App {
         if crate::theme::btn(ui, "‹  Back").clicked() {
             back = true;
         }
+        let state = slot.lock().unwrap().clone();
+        let info_ready: Option<modrinth::Info> = match &state {
+            Some(Ok(i)) => Some(i.clone()),
+            _ => None,
+        };
         let tex = self.icons.url(ctx, &h.icon);
         card(ui, |ui| {
-            let btn_w = if local { 0.0 } else { 116.0 };
-            let text_w = (ui.available_width() - 72.0 - btn_w - 28.0).max(160.0);
+            let btn_w = if local { 0.0 } else { 130.0 };
+            let text_w = (ui.available_width() - 80.0 - btn_w - 28.0).max(160.0);
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
-                icon_box(ui, tex.as_ref(), &h.title, 72.0);
-                ui.allocate_ui_with_layout(vec2(text_w, 72.0), Layout::top_down(Align::LEFT), |ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                icon_box(ui, tex.as_ref(), &h.title, 80.0);
+                ui.allocate_ui_with_layout(vec2(text_w, 80.0), Layout::top_down(Align::LEFT), |ui| {
                     ui.set_width(text_w);
-                    ui.label(RichText::new(&h.title).size(21.0).color(TEXT));
-                    ui.label(RichText::new(&h.desc).size(13.0).color(MUTED));
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.label(RichText::new(&h.title).size(23.0).color(TEXT));
+                    ui.label(RichText::new(&h.desc).size(13.5).color(MUTED));
                     if !local {
                         let by = if h.author.is_empty() { String::new() } else { format!("by {}  •  ", h.author) };
-                        ui.label(
-                            RichText::new(format!("{by}{} downloads  •  {}", fmt_num(h.downloads), hub::source(&h.id)))
-                                .size(12.0)
-                                .color(MUTED),
-                        );
+                        let followers = info_ready.as_ref().map(|i| format!("  •  {} followers", fmt_num(i.followers))).unwrap_or_default();
+                        ui.label(RichText::new(format!("{by}{} downloads{followers}  •  {}", fmt_num(h.downloads), hub::source(&h.id))).size(12.5).color(MUTED));
+                    }
+                    if let Some(i) = &info_ready {
+                        if !i.categories.is_empty() {
+                            tag_row(ui, &i.categories, 8);
+                        }
                     }
                 });
                 if !local {
                     ui.vertical(|ui| {
-                        ui.add_space(18.0);
-                        if crate::theme::button(ui, "⬇ Install", crate::theme::BtnKind::Primary, true, vec2(btn_w, 34.0), 14.0).clicked() {
+                        ui.add_space(22.0);
+                        if crate::theme::button(ui, "⬇ Install", crate::theme::BtnKind::Primary, true, vec2(btn_w, 38.0), 15.0).clicked() {
                             install = true;
                         }
                     });
                 }
             });
         });
-        let state = slot.lock().unwrap().clone();
         match state {
             None => {
                 ui.label(RichText::new("Loading description…").color(MUTED));
@@ -984,52 +999,171 @@ impl App {
                 ui.label(RichText::new(format!("Error: {e}")).color(DANGER));
             }
             Some(Ok(info)) => {
-                let side_w = 250.0;
-                let main_w = (ui.available_width() - side_w - 16.0 - 72.0 - 28.0).max(280.0);
+                // Tabs: Description always; Gallery and Versions when the project has any.
+                let mut tabs: Vec<(&str, String)> = vec![("description", "Description".to_string())];
+                if !info.gallery.is_empty() {
+                    tabs.push(("gallery", format!("Gallery ({})", info.gallery.len())));
+                }
+                if !info.versions.is_empty() {
+                    tabs.push(("versions", format!("Versions ({})", info.versions.len())));
+                }
+                let mut tab = self.proj_tab.min(tabs.len() - 1);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for (i, (_, label)) in tabs.iter().enumerate() {
+                        if chip(ui, tab == i, label).clicked() {
+                            tab = i;
+                        }
+                    }
+                });
+                self.proj_tab = tab;
+                let kind = tabs[tab].0;
+                let cap = |s: &str| {
+                    let mut c = s.chars();
+                    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+                };
+                let (side_w, gap) = (264.0_f32, 16.0_f32);
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let main_w = (ui.available_width() - side_w - gap).max(300.0);
                     ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 16.0;
+                        ui.spacing_mut().item_spacing.x = gap;
                         ui.allocate_ui_with_layout(vec2(main_w, 0.0), Layout::top_down(Align::LEFT), |ui| {
                             ui.set_width(main_w);
-                            card(ui, |ui| {
-                                ui.label(RichText::new("Description").size(18.0).color(col_accent()));
-                                ui.separator();
-                                if info.body.trim().is_empty() {
-                                    ui.label(RichText::new("No description.").color(MUTED));
-                                } else {
-                                    md::render(ui, ctx, &self.icons, &info.body);
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            match kind {
+                                "gallery" => {
+                                    for g in info.gallery.chunks(2) {
+                                        ui.horizontal_top(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 10.0;
+                                            let w = ((main_w - 10.0) / 2.0).floor();
+                                            for item in g {
+                                                ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                                                    ui.set_width(w);
+                                                    theme::card_frame(ui, 12.0, 10, |ui| {
+                                                        ui.set_width(w - 20.0);
+                                                        match self.icons.url_px(ctx, &item.url, 700) {
+                                                            Some(t) => {
+                                                                let sz = t.size_vec2();
+                                                                let scale = ((w - 20.0) / sz.x).min(1.0);
+                                                                ui.add(egui::Image::new(&t).fit_to_exact_size(sz * scale).corner_radius(CornerRadius::same(8)));
+                                                            }
+                                                            None => {
+                                                                let (r, _) = ui.allocate_exact_size(vec2(w - 20.0, (w - 20.0) * 9.0 / 16.0), Sense::hover());
+                                                                ui.painter().rect_filled(r, CornerRadius::same(8), col_bg());
+                                                            }
+                                                        }
+                                                        if !item.title.is_empty() {
+                                                            ui.label(RichText::new(&item.title).size(14.0).color(TEXT));
+                                                        }
+                                                        if !item.desc.is_empty() {
+                                                            ui.label(RichText::new(&item.desc).size(12.0).color(MUTED));
+                                                        }
+                                                    });
+                                                });
+                                            }
+                                        });
+                                    }
                                 }
-                            });
+                                "versions" => {
+                                    for v in &info.versions {
+                                        card(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                let title = if v.name.is_empty() { v.number.clone() } else { v.name.clone() };
+                                                ui.label(RichText::new(title).size(15.0).color(TEXT));
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    let c = match v.vtype.as_str() {
+                                                        "release" => col_accent(),
+                                                        "beta" => Color32::from_rgb(255, 170, 60),
+                                                        _ => DANGER,
+                                                    };
+                                                    ui.label(RichText::new(cap(&v.vtype)).size(12.5).color(c));
+                                                });
+                                            });
+                                            let mut mc = v.game_versions.clone();
+                                            mc.reverse();
+                                            let more = mc.len().saturating_sub(4);
+                                            let mut mc_txt = mc.into_iter().take(4).collect::<Vec<_>>().join(", ");
+                                            if more > 0 {
+                                                mc_txt.push_str(&format!(" +{more}"));
+                                            }
+                                            let loaders = v.loaders.iter().map(|l| loader::label(l).to_string()).collect::<Vec<_>>().join(", ");
+                                            ui.label(RichText::new(format!("{}  •  {loaders}  •  {mc_txt}", v.number)).size(12.5).color(MUTED));
+                                            ui.label(RichText::new(format!("{} downloads  •  {}", fmt_num(v.downloads), v.date)).size(12.0).color(MUTED));
+                                        });
+                                    }
+                                }
+                                _ => {
+                                    card(ui, |ui| {
+                                        if info.body.trim().is_empty() {
+                                            ui.label(RichText::new("No description.").color(MUTED));
+                                        } else {
+                                            md::render(ui, ctx, &self.icons, &info.body);
+                                        }
+                                    });
+                                }
+                            }
                         });
                         ui.allocate_ui_with_layout(vec2(side_w, 0.0), Layout::top_down(Align::LEFT), |ui| {
                             ui.set_width(side_w);
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            let sub = |ui: &mut Ui, t: &str| {
+                                ui.add_space(2.0);
+                                ui.label(RichText::new(t).size(12.0).strong().color(MUTED));
+                            };
                             side_card(ui, "Compatibility", |ui| {
-                                if !info.loaders.is_empty() {
-                                    tag_row(ui, &info.loaders.iter().map(|l| loader::label(l).to_string()).collect::<Vec<_>>(), 12);
-                                }
+                                ui.spacing_mut().item_spacing.y = 6.0;
                                 if !info.game_versions.is_empty() {
+                                    sub(ui, "Minecraft: Java Edition");
                                     let mut v = info.game_versions.clone();
                                     v.reverse();
                                     tag_row(ui, &v, 14);
                                 }
-                                if !info.env.is_empty() {
-                                    ui.label(RichText::new(&info.env).size(12.0).color(MUTED));
+                                if !info.loaders.is_empty() {
+                                    sub(ui, "Platforms");
+                                    tag_row(ui, &info.loaders.iter().map(|l| loader::label(l).to_string()).collect::<Vec<_>>(), 12);
+                                }
+                                if !info.client.is_empty() || !info.server.is_empty() {
+                                    sub(ui, "Environments");
+                                    if !info.client.is_empty() {
+                                        ui.label(RichText::new(format!("Client: {}", cap(&info.client))).size(12.5).color(TEXT));
+                                    }
+                                    if !info.server.is_empty() {
+                                        ui.label(RichText::new(format!("Server: {}", cap(&info.server))).size(12.5).color(TEXT));
+                                    }
+                                } else if !info.env.is_empty() {
+                                    sub(ui, "Environments");
+                                    ui.label(RichText::new(&info.env).size(12.5).color(TEXT));
                                 }
                             });
-                            if !info.categories.is_empty() {
-                                side_card(ui, "Categories", |ui| tag_row(ui, &info.categories, 12));
-                            }
-                            if !info.links.is_empty() {
+                            if !info.links.is_empty() || !info.donations.is_empty() {
                                 side_card(ui, "Links", |ui| {
+                                    ui.spacing_mut().item_spacing.y = 5.0;
                                     for (l, u) in &info.links {
                                         ui.hyperlink_to(l.as_str(), u.as_str());
+                                    }
+                                    for (l, u) in &info.donations {
+                                        ui.hyperlink_to(format!("Donate ({l})"), u.as_str());
+                                    }
+                                });
+                            }
+                            if !info.members.is_empty() {
+                                side_card(ui, "Creators", |ui| {
+                                    ui.spacing_mut().item_spacing.y = 6.0;
+                                    for (name, role) in &info.members {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(name).size(13.0).color(TEXT));
+                                            if !role.is_empty() {
+                                                ui.label(RichText::new(role).size(12.0).color(MUTED));
+                                            }
+                                        });
                                     }
                                 });
                             }
                             side_card(ui, "Details", |ui| {
+                                ui.spacing_mut().item_spacing.y = 6.0;
                                 let mut rows: Vec<(&str, String)> = vec![("Downloads", fmt_num(h.downloads)), ("Followers", fmt_num(info.followers))];
                                 if !info.license.is_empty() {
-                                    rows.push(("License", info.license.clone()));
+                                    rows.push(("Licensed", info.license.clone()));
                                 }
                                 if !info.published.is_empty() {
                                     rows.push(("Published", info.published.clone()));

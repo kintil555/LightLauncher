@@ -235,5 +235,6 @@ pub fn info(id: &str) -> Result<crate::modrinth::Info, String> {
         updated: day("dateModified"),
         env: String::new(),
         links,
+        ..Default::default()
     })
 }
