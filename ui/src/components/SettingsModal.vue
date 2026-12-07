@@ -7,6 +7,7 @@ import {
 import { app } from "../app";
 import { fmtBytes } from "../lib/format";
 import { ACCENT_PRESETS, applyTheme, DEFAULT_ACCENT, hexToRgb, rgbToHex } from "../lib/theme";
+import DockPreview from "./DockPreview.vue";
 import Modal from "./Modal.vue";
 
 const emit = defineEmits<{ close: [] }>();
@@ -131,8 +132,8 @@ onUnmounted(() => window.clearInterval(timer));
       </div>
       <strong>Dock</strong>
       <div class="row">
-        <button class="card pref" :class="{ sel: app.settings.dock === 0 }" @click="setDock(0)">Floating<span class="muted">Centred capsule</span></button>
-        <button class="card pref" :class="{ sel: app.settings.dock === 1 }" @click="setDock(1)">Variant 1<span class="muted">Full-width bar</span></button>
+        <button class="card pref prev" :class="{ sel: app.settings.dock === 0 }" @click="setDock(0)"><DockPreview :variant="0" />Floating<span class="muted">Centred capsule</span></button>
+        <button class="card pref prev" :class="{ sel: app.settings.dock === 1 }" @click="setDock(1)"><DockPreview :variant="1" />Variant 1<span class="muted">Full-width bar</span></button>
       </div>
     </section>
 
@@ -187,6 +188,7 @@ onUnmounted(() => window.clearInterval(timer));
 .swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid transparent; }
 .swatch.on { border-color: #fff; }
 .pref { display: grid; gap: 2px; text-align: left; border: 2px solid transparent; min-width: 200px; }
+.prev { width: 280px; }
 .pref.sel { border-color: var(--accent); }
 code { background: var(--card); padding: 4px 8px; border-radius: 8px; overflow-wrap: anywhere; }
 </style>
