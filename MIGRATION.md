@@ -29,6 +29,10 @@ NEVER been compiled — expect to fix small errors from the first CI run.
 - [x] Step 3 (partial): Home, Instances, InstanceDetail, Discover (filter + install), Settings (Java), Downloads popup
 - [ ] Still not compiled: first CI run will show the real errors; fix them first.
 
+## Ported from egui on `feat/port-egui` (UI parity pass)
+- [x] Home (centered 3D head), Instances tiles, Instance page (Content/Files/Worlds/Logs, add file, details, open world in Seed Map), instance settings window (5 tabs), Project page (header + Compatibility/Links/Creators/Details), egui button look, SVG icons, sliding dock pill, bottom fade
+- New Rust commands (not compiled locally, CI is the compiler): `instance_info`, `content_meta`, `resolve_installed`, `add_content`, `pick_files`
+
 ## Next (in this order)
 1. Fix the first CI run (`migration` workflow: `cargo check --workspace`, `cargo test -p lightlauncher-core`, `npm run build`).
 2. Pages still missing: Skins (3D preview via skinview3d or three.js; `src/skins.rs` + `skinview.rs` still egui), account window

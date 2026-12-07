@@ -114,6 +114,7 @@ async function toggle() {
     <p v-if="error" class="err pad">{{ error }}</p>
     <main class="page"><router-view /></main>
 
+    <div class="fade" />
     <nav class="dock glassy" :class="{ bar: app.settings.dock === 1 }">
       <span v-if="app.settings.dock === 1" class="lbl">Instance:</span>
       <div class="sel" @click="menu = !menu">
@@ -177,6 +178,8 @@ async function toggle() {
 .go.stop { background: linear-gradient(135deg, color-mix(in srgb, var(--danger) 78%, #000), color-mix(in srgb, var(--danger) 58%, #fff)); color: #fff; }
 .go:disabled { opacity: .45; }
 .sep { width: 1px; height: 28px; background: rgba(255, 255, 255, .2); }
+.fade { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; pointer-events: none; z-index: 5; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 92%, transparent)); }
+html.glass .fade { display: none; }
 .items { position: relative; display: flex; gap: 6px; }
 .hl { position: absolute; top: 4px; bottom: 4px; border-radius: 16px; pointer-events: none; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff)); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 0 1px rgba(255,255,255,.27), inset 0 0 0 2px rgba(255,255,255,.08), inset 0 1.5px 0 rgba(255,255,255,.22); }
 .dock.bar .hl { top: 1px; bottom: 1px; border-radius: 14px; }

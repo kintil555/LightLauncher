@@ -76,7 +76,7 @@ async function importFile() {
     note.value = "Importing modpack… (see downloads)";
   }
 }
-const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title: h.title, ptype: h.ptype || ptype.value } });
+const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title: h.title, ptype: h.ptype || ptype.value, desc: h.desc, author: h.author, downloads: String(h.downloads), icon: h.icon } });
 </script>
 
 <template>
