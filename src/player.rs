@@ -20,18 +20,34 @@ mod win {
     use tao::event::{Event, WindowEvent};
     use tao::event_loop::{ControlFlow, EventLoopBuilder};
     use tao::platform::run_return::EventLoopExtRunReturn;
-    use tao::platform::windows::EventLoopBuilderExtWindows;
+    use tao::platform::windows::{EventLoopBuilderExtWindows, WindowBuilderExtWindows};
     use tao::window::WindowBuilder;
     use wry::{WebContext, WebViewBuilder};
 
     /// Runs its own event loop on a worker thread so the launcher UI keeps running. `run_return` is used
-    /// so closing the player does not end the whole process.
+    /// so closing the player does not end the whole process. A panic in the player falls back to the
+    /// browser instead of taking the launcher down.
     pub fn open(url: String, title: String) {
         std::thread::spawn(move || {
+            let fallback = url.clone();
+            if std::panic::catch_unwind(move || run(url, title)).is_err() {
+                store::open_url(&fallback);
+            }
+        });
+    }
+
+    fn run(url: String, title: String) {
+        {
             let mut builder = EventLoopBuilder::new();
             builder.with_any_thread(true);
             let mut event_loop = builder.build();
-            let window = WindowBuilder::new().with_title(title).with_inner_size(LogicalSize::new(1000.0, 620.0)).build(&event_loop);
+            // eframe's winit registers the window class "Window Class" too. Sharing it makes the player window
+            // use winit's window procedure and crash, so tao gets a class name of its own.
+            let window = WindowBuilder::new()
+                .with_window_classname("EmeraldLauncherPlayerWindow")
+                .with_title(title)
+                .with_inner_size(LogicalSize::new(1000.0, 620.0))
+                .build(&event_loop);
             let Ok(window) = window else {
                 store::open_url(&url);
                 return;
@@ -48,6 +64,6 @@ mod win {
                     *flow = ControlFlow::Exit;
                 }
             });
-        });
+        }
     }
 }
