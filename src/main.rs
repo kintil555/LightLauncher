@@ -28,7 +28,7 @@ mod theme;
 mod updater;
 
 use eframe::egui::{
-    self, vec2, Align, Align2, Button, Color32, FontId, Frame, Layout, Margin, Order, Painter, Rect, RichText,
+    self, vec2, Align, Align2, Color32, FontId, Frame, Layout, Margin, Order, Painter, Rect, RichText,
     CornerRadius, ScrollArea, Sense, Stroke, Ui,
 };
 use mojang::{Downloads, Status, VersionEntry};

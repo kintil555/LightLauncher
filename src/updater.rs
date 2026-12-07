@@ -1,7 +1,7 @@
 //! Auto update: checks the latest GitHub release on startup, shows a notification, downloads the
 //! matching asset and swaps the running executable. Release assets are published by
 //! `.github/workflows/release.yml` (names contain `windows` / `linux`).
-use eframe::egui::{self, Align2, Button, RichText};
+use eframe::egui::{self, Align2, RichText};
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

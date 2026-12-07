@@ -3,7 +3,7 @@
 use crate::skinview::{self, gradient_rrect, grid_cols, mix, SkinTex};
 use crate::{auth, store, theme::*};
 use eframe::egui::{
-    self, pos2, vec2, Align2, Button, Color32, Context, FontId, Rect, RichText, CornerRadius, ScrollArea, Sense, Stroke, TextEdit,
+    self, pos2, vec2, Align2, Color32, Context, FontId, Rect, RichText, CornerRadius, ScrollArea, Sense, Stroke, TextEdit,
     TextureHandle, Ui,
 };
 use serde::{Deserialize, Serialize};

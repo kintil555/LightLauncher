@@ -925,8 +925,9 @@ impl Thumbs {
     pub fn paint(&mut self, ui: &Ui, rect: Rect, inst: &store::Instance, radius: u8) -> bool {
         let ctx = ui.ctx().clone();
         let t = self.map.entry(inst.id.clone()).or_default();
-        if let Some(slot) = &t.pending {
-            if let Some(out) = slot.lock().unwrap().take() {
+        if let Some(slot) = t.pending.clone() {
+            let taken = slot.lock().map(|mut g| g.take()).unwrap_or(None);
+            if let Some(out) = taken {
                 if out.stamp != t.stamp || out.img.is_some() {
                     t.stamp = out.stamp;
                     t.label = out.label;
