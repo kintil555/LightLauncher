@@ -8,7 +8,7 @@
 // bright arc follows the cursor (--lg-a).
 
 const THICK = ".veil > .modal, .veil > .win, .pop, .notice, .menu"; // refract + rim + tint
-const FLOAT = ".dock .dbtn, .dock .lbl, .btn:not(.accent):not(.danger), .chip"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
+const FLOAT = ".dock .dbtn, .dock .lbl, .dock .sel > .fx, .btn:not(.accent):not(.danger), .chip"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
 const BAR = "header.top"; // full-bleed bars: sheen + hairlines only, nothing to refract at the window edge
 const SEL = `${THICK}, ${FLOAT}, ${BAR}`;
 
@@ -68,8 +68,8 @@ function build(e: Entry) {
   if (w < 24 || h < 24 || w * h > 1_400_000) return;
   const cs = getComputedStyle(el);
   const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, w / 2, h / 2);
-  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 44 : Math.min(h * 0.42, 26), Math.min(w, h) / 2 - 1));
-  const scale = el.matches(THICK) ? 130 : 78; // max sample offset = scale / 2 px
+  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 44 : Math.min(h * 0.36, 22), Math.min(w, h) / 2 - 1));
+  const scale = el.matches(THICK) ? 130 : Math.min(60, h * 0.8); // max sample offset = scale / 2 px
   const id = e.filter?.id ?? `lg${++uid}`;
   const f = e.filter ?? document.createElementNS(NS, "filter");
   f.id = id;

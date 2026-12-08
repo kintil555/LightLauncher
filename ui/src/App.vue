@@ -160,6 +160,7 @@ async function toggle() {
       <i class="hl" :style="pillStyle" />
       <span v-if="isBar" class="lbl">Instance:</span>
       <div class="sel" @click="menu = !menu">
+        <i class="fx" />
         <img :src="loaderIcon(sel?.loader ?? 'vanilla')" :width="isBar ? 28 : 30" :height="isBar ? 28 : 30" alt="" />
         <div class="grow info">
           <div class="s muted">{{ sel ? sub(sel) : "INSTANCE" }}</div>
