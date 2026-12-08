@@ -8,7 +8,7 @@
 // bright arc follows the cursor (--lg-a).
 
 const THICK = ".veil > .modal, .veil > .win, .pop, .notice, .menu"; // refract + rim + tint
-const FLOAT = ".dock .dbtn, .dock .lbl, .dock .sel > .fx, .btn:not(.accent):not(.danger), .chip"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
+const FLOAT = ".dock .dbtn, .dock .lbl, .dock .sel > .fx, .btn:not(.accent):not(.danger), .chip, .hbtn, .pill, .account, input.inp"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
 const BAR = "header.top"; // full-bleed bars: sheen + hairlines only, nothing to refract at the window edge
 const SEL = `${THICK}, ${FLOAT}, ${BAR}`;
 
@@ -68,8 +68,8 @@ function build(e: Entry) {
   if (w < 24 || h < 24 || w * h > 1_400_000) return;
   const cs = getComputedStyle(el);
   const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, w / 2, h / 2);
-  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 44 : Math.min(h * 0.36, 22), Math.min(w, h) / 2 - 1));
-  const scale = el.matches(THICK) ? 130 : Math.min(60, h * 0.8); // max sample offset = scale / 2 px
+  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 58 : Math.min(h * 0.46, 30), Math.min(w, h) / 2 - 1));
+  const scale = el.matches(THICK) ? 200 : Math.min(96, h * 1.25); // max sample offset = scale / 2 px
   const id = e.filter?.id ?? `lg${++uid}`;
   const f = e.filter ?? document.createElementNS(NS, "filter");
   f.id = id;
@@ -83,12 +83,13 @@ function build(e: Entry) {
     ch(1, "r") + ch(0.93, "g") + ch(0.86, "b") +
     `<feBlend in="cr" in2="cg" mode="screen" result="rg"/><feBlend in="rg" in2="cb" mode="screen"/>`;
   if (!e.filter) { ensureHost().appendChild(f); e.filter = f; }
-  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? .45 : .2}px) url(#${id}) saturate(1.35) brightness(1.05)`);
+  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? .08 : .03}px) url(#${id}) saturate(1.35) brightness(1.05)`);
 }
 
 const kind = (el: HTMLElement) => (el.matches(THICK) ? "thick" : el.matches(BAR) ? "bar" : "float");
 
 function attach(el: HTMLElement) {
+  if (entries.size > 160) return; // keep long lists cheap: the CSS fallback still applies
   const e: Entry = { el, rim: el.matches(THICK) };
   entries.set(el, e);
   el.dataset.lg = kind(el);
@@ -113,7 +114,7 @@ function scan() {
     else if (!e.el.dataset.lg) e.el.dataset.lg = kind(e.el); // something rewrote the attributes: put the marker back
   }
   // controls inside a refractive surface would be backdrop-filter children of a backdrop root: nothing to bend, skip
-  for (const el of document.querySelectorAll<HTMLElement>(SEL)) if (!entries.has(el) && !(el.matches(FLOAT) && el.parentElement?.closest(`${THICK}, ${BAR}`))) attach(el);
+  for (const el of document.querySelectorAll<HTMLElement>(SEL)) if (!entries.has(el) && !(el.matches(FLOAT) && el.parentElement?.closest(THICK))) attach(el);
 }
 const queueScan = () => { if (!scanRaf) scanRaf = requestAnimationFrame(scan); };
 

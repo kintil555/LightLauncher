@@ -17,8 +17,8 @@ html.glass {
 /* ---- 1. refractive surfaces ---- */
 html.glass [data-lg] {
   --lg-a: 315deg; /* light from the top-left until the cursor moves (liquidGlass.ts sets it inline) */
-  backdrop-filter: var(--lg-bf, blur(4px) saturate(1.4) brightness(1.06)) !important;
-  -webkit-backdrop-filter: var(--lg-bf, blur(4px) saturate(1.4) brightness(1.06)) !important;
+  backdrop-filter: var(--lg-bf, blur(.7px) saturate(1.4) brightness(1.06)) !important;
+  -webkit-backdrop-filter: var(--lg-bf, blur(.7px) saturate(1.4) brightness(1.06)) !important;
   border-color: transparent !important;
   box-shadow: 0 24px 60px rgba(4, 6, 18, .42), 0 3px 10px rgba(4, 6, 18, .22), var(--lg-rim) !important;
 }
@@ -39,7 +39,7 @@ html.glass [data-lg="thick"]:not(.menu):not(.pop):not(.modal)::after {
 html.glass [data-lg="bar"] { background: var(--lg-sheen), rgba(14, 17, 34, .28) !important; border-radius: 0; }
 html.glass header.top[data-lg] { box-shadow: 0 10px 28px rgba(4, 6, 18, .3), inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(255, 255, 255, .22) !important; }
 html.glass .dock.wide { border-top-color: transparent; background: var(--lg-sheen), rgba(14, 17, 34, .28); box-shadow: 0 -10px 28px rgba(4, 6, 18, .3), inset 0 1px 0 rgba(255, 255, 255, .5); }
-html.glass .dock.wide::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; backdrop-filter: blur(5.5px) saturate(1.8) brightness(1.08); -webkit-backdrop-filter: blur(5.5px) saturate(1.8) brightness(1.08); }
+html.glass .dock.wide::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; backdrop-filter: blur(.9px) saturate(1.8) brightness(1.08); -webkit-backdrop-filter: blur(.9px) saturate(1.8) brightness(1.08); }
 /* dock pills: refractive glass that keeps its rim while pressed, hovered, active or with the instance menu open */
 html.glass [data-lg="float"]:not(.on) { background: var(--lg-sheen), rgba(255, 255, 255, .02) !important; box-shadow: 0 6px 16px rgba(4, 6, 18, .26), var(--lg-rim-soft), inset 0 0 0 1px rgba(255, 255, 255, .14) !important; }
 html.glass .dock [data-lg="float"]:not(.on) { box-shadow: 0 10px 26px rgba(4, 6, 18, .34), var(--lg-rim) !important; }
@@ -70,7 +70,12 @@ html.glass .go:not(:disabled), html.glass .hl {
   box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, .8), inset 0 0 0 1px rgba(255, 255, 255, .3), inset 0 -6px 12px rgba(255, 255, 255, .1);
 }
 html.glass .go.stop:not(:disabled) { background: linear-gradient(180deg, rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 52%), linear-gradient(135deg, color-mix(in srgb, var(--danger) 78%, #000), color-mix(in srgb, var(--danger) 58%, #fff)); }
-@media (prefers-reduced-transparency: reduce) { html.glass [data-lg] { backdrop-filter: blur(7px) !important; -webkit-backdrop-filter: blur(7px) !important; } }
+@media (prefers-reduced-transparency: reduce) { html.glass [data-lg] { backdrop-filter: blur(1.2px) !important; -webkit-backdrop-filter: blur(1.2px) !important; } }
 
 /* the page paints its own wallpaper (no native Mica on Windows) so there is something for the glass to bend */
 html.glass body { background: linear-gradient(rgba(10, 12, 24, .16), rgba(10, 12, 24, .3)), url("/glass_bg.jpg") center / cover fixed, var(--bg); }
+
+/* header: blur on a sibling layer so its buttons are not inside a backdrop root and can refract too */
+html.glass header.top[data-lg] { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html.glass header.top::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; backdrop-filter: blur(.9px) saturate(1.5); -webkit-backdrop-filter: blur(.9px) saturate(1.5); }
+html.glass [data-lg="float"]:hover:not(.on):not(:disabled) { background: var(--lg-sheen), rgba(255, 255, 255, .1) !important; }
