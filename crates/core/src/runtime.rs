@@ -3,7 +3,6 @@
 use crate::mojang::{self, Downloads, VersionEntry};
 use crate::store;
 use crate::notify::Notify;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -65,12 +64,14 @@ fn platform() -> Result<(&'static str, &'static str), String> {
     Ok((os, arch))
 }
 
-fn extract(buf: &[u8], dest: &Path) -> Result<(), String> {
+/// Extracts straight from the downloaded file on disk (no archive held in RAM).
+fn extract(archive: &Path, dest: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let file = std::fs::File::open(archive).map_err(|e| e.to_string())?;
     if cfg!(windows) {
-        zip::ZipArchive::new(std::io::Cursor::new(buf)).map_err(|e| e.to_string())?.extract(dest).map_err(|e| e.to_string())
+        zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| e.to_string())?.extract(dest).map_err(|e| e.to_string())
     } else {
-        tar::Archive::new(flate2::read::GzDecoder::new(buf)).unpack(dest).map_err(|e| e.to_string())
+        tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(file))).unpack(dest).map_err(|e| e.to_string())
     }
 }
 
@@ -88,26 +89,23 @@ fn download(major: u32, dls: &Downloads, ctx: &Notify, log: &dyn Fn(String)) -> 
         let resp = agent.get(&url).call().map_err(|e| format!("Java {major} download failed: {e}"))?;
         let total = resp.header("Content-Length").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
         mojang::update(dls, id, |d| d.total = total);
-        let mut reader = resp.into_reader();
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 65536];
-        loop {
-            let n = reader.read(&mut chunk).map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            mojang::update(dls, id, |d| d.done += n as u64);
+        let _ = std::fs::create_dir_all(root());
+        let part = root().join(format!("java-{major}.part"));
+        let size = crate::files::stream_to_file(resp.into_reader(), &part, 600_000_000, |n| {
+            mojang::update(dls, id, |d| d.done += n);
             ctx.request_repaint();
-        }
-        if buf.len() < 1_000_000 {
+        })?;
+        if size < 1_000_000 || (total > 0 && size != total) {
+            let _ = std::fs::remove_file(&part);
             return Err("Java download is incomplete".into());
         }
         let fin = root().join(format!("java-{major}"));
         let tmp = root().join(format!("java-{major}.tmp"));
         let _ = std::fs::remove_dir_all(&tmp);
         let _ = std::fs::remove_dir_all(&fin);
-        extract(&buf, &tmp)?;
+        let ex = extract(&part, &tmp);
+        let _ = std::fs::remove_file(&part);
+        ex?;
         std::fs::rename(&tmp, &fin).map_err(|e| e.to_string())?;
         if find_java(&fin, 4).is_none() {
             return Err("Java runtime was extracted but no java executable was found".into());

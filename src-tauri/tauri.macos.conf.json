@@ -2,7 +2,7 @@
   "app": {
     "windows": [
       {
-        "title": "LightLauncher",
+        "title": "EmeraldLauncher",
         "width": 1180,
         "height": 760,
         "minWidth": 900,

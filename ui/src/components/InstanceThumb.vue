@@ -3,6 +3,8 @@
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
 import { instanceThumb, type Thumb } from "../api";
 import Icon from "./Icon.vue";
+import { isIdle, onIdle } from "../lib/activity";
+let offIdle: (() => void) | undefined;
 
 const props = defineProps<{ id: string }>();
 const canvas = ref<HTMLCanvasElement>();
@@ -27,6 +29,8 @@ function draw(t: Thumb) {
 }
 
 async function load() {
+  if (!alive) return;
+  if (isIdle()) { window.clearTimeout(timer); timer = window.setTimeout(load, 20_000); return; }
   try {
     const t = await instanceThumb(props.id);
     if (!alive) return;
@@ -42,8 +46,9 @@ async function load() {
   loading.value = false;
   if (alive) timer = window.setTimeout(load, 20_000);
 }
-onMounted(load);
+onMounted(() => { void load(); offIdle = onIdle((i) => { if (!i && alive) { window.clearTimeout(timer); void load(); } }); });
 onUnmounted(() => {
+  offIdle?.();
   alive = false;
   window.clearTimeout(timer);
 });

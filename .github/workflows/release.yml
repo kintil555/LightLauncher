@@ -60,11 +60,11 @@ jobs:
           EMERALDLAUNCHER_DEFAULT_CF_KEY: ${{ secrets.LL_CF_KEY }}
       - name: Rename asset
         shell: bash
-        run: cp target/release/lightlauncher-tauri.exe lightlauncher-windows-x64.exe
+        run: cp target/release/emeraldlauncher-tauri.exe emeraldlauncher-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: lightlauncher-windows-x64.exe
-          path: lightlauncher-windows-x64.exe
+          name: emeraldlauncher-windows-x64.exe
+          path: emeraldlauncher-windows-x64.exe
           if-no-files-found: error
   release:
     needs: [version, build]

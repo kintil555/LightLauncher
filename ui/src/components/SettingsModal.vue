@@ -207,7 +207,7 @@ onUnmounted(() => {
             <div class="cap">APP</div>
             <button v-for="t in TABS" :key="t[0]" class="navbtn" :class="{ on: tab === t[0] }" @click="tab = t[0]"><Icon :n="t[1]" :size="17" />{{ t[2] }}</button>
             <span class="grow" />
-            <div class="muted ver">LightLauncher {{ version }}</div>
+            <div class="muted ver">EmeraldLauncher {{ version }}</div>
           </nav>
 
           <div class="content">
@@ -281,7 +281,7 @@ onUnmounted(() => {
 
             <template v-else-if="loc">
               <section>
-                <h4>App directory</h4><p class="muted">Where LightLauncher keeps its data.</p>
+                <h4>App directory</h4><p class="muted">Where EmeraldLauncher keeps its data.</p>
                 <div v-for="r in rows" :key="r[0]" class="path">
                   <div class="row"><strong class="grow">{{ r[0] }}</strong><button class="btn" @click="openPath(r[1])">Open</button></div>
                   <code>{{ r[1] }}</code>

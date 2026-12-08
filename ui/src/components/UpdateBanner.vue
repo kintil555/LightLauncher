@@ -17,7 +17,7 @@ onMounted(async () => (current.value = await appVersion().catch(() => "")));
     <aside v-if="visible" class="notice" role="status">
       <h3>Update available</h3>
       <template v-if="app.update.state === 'available'">
-        <strong>LightLauncher {{ app.update.data.version }} is out<template v-if="current"> (you have {{ current }})</template></strong>
+        <strong>EmeraldLauncher {{ app.update.data.version }} is out<template v-if="current"> (you have {{ current }})</template></strong>
         <p v-if="app.update.data.notes.trim()" class="muted notes">{{ app.update.data.notes.trim().slice(0, 240) }}</p>
         <div class="row"><button class="btn accent" @click="installUpdate()">Update now</button><button class="btn" @click="dismissed = true">Later</button></div>
       </template>

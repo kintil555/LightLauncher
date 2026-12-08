@@ -2,6 +2,8 @@
 // Port of `skinview::draw_head` + `hero_head`: orthographic 3D head with a real hat layer that follows the pointer.
 // Never put `filter`, `opacity` or `overflow` on `.cube` / `.layer`: they force `transform-style: flat` and squash the head.
 import { onMounted, onUnmounted, ref, watch } from "vue";
+import { isIdle, onIdle } from "../lib/activity";
+let offIdle: (() => void) | undefined;
 import Icon from "./Icon.vue";
 
 const props = defineProps<{ src: string | null; size: number }>();
@@ -65,15 +67,17 @@ function tick(t: number) {
   yaw += (ty - yaw) * k;
   pitch += (tp - pitch) * k;
   if (cube.value) cube.value.style.transform = `rotateX(${-pitch}rad) rotateY(${yaw}rad)`;
-  raf = requestAnimationFrame(tick);
+  raf = isIdle() ? 0 : requestAnimationFrame(tick);
 }
 onMounted(() => {
   draw();
   window.addEventListener("mousemove", onMove);
   document.addEventListener("mouseleave", onLeave);
   raf = requestAnimationFrame(tick);
+  offIdle = onIdle((i) => { if (!i && !raf) { last = 0; raf = requestAnimationFrame(tick); } });
 });
 onUnmounted(() => {
+  offIdle?.();
   window.removeEventListener("mousemove", onMove);
   document.removeEventListener("mouseleave", onLeave);
   cancelAnimationFrame(raf);

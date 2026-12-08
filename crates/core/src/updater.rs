@@ -2,7 +2,6 @@
 //! `.github/workflows/release.yml` (names contain `windows` / `linux`).
 use crate::notify::Notify;
 use serde::Serialize;
-use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -32,7 +31,7 @@ pub fn new_state() -> Shared {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().user_agent("LightLauncher-updater").timeout(Duration::from_secs(120)).build()
+    ureq::AgentBuilder::new().user_agent("EmeraldLauncher-updater").timeout(Duration::from_secs(120)).build()
 }
 
 fn parse_version(v: &str) -> Vec<u32> {
@@ -98,12 +97,13 @@ fn download_and_swap(url: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let new = exe.with_extension("new");
     let old = exe.with_extension("old");
-    let mut buf = Vec::new();
-    agent().get(url).call().map_err(|e| e.to_string())?.into_reader().take(300_000_000).read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    if buf.len() < 100_000 {
-        return Err("Downloaded file is too small, update aborted".into());
+    let resp = agent().get(url).call().map_err(|e| e.to_string())?;
+    let total = resp.header("Content-Length").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let size = crate::files::stream_to_file(resp.into_reader(), &new, 300_000_000, |_| {})?;
+    if size < 100_000 || (total > 0 && size != total) {
+        let _ = std::fs::remove_file(&new);
+        return Err("Downloaded file is too small or incomplete, update aborted".into());
     }
-    std::fs::write(&new, &buf).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

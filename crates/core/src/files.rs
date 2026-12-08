@@ -89,3 +89,41 @@ mod tests {
         assert!(!host_ok("https://evil.com/cdn.modrinth.com"));
     }
 }
+
+/// Streams `reader` into `dest` in 64 KiB chunks (constant memory, like Modrinth's `read_file_response`), flushes to
+/// disk and returns the byte count. `on_bytes` gets the bytes of each ~256 KiB step. Stops with an error past `max`.
+/// The partial file is removed on any failure.
+pub fn stream_to_file(mut reader: impl std::io::Read, dest: &std::path::Path, max: u64, mut on_bytes: impl FnMut(u64)) -> Result<u64, String> {
+    use std::io::Write;
+    let mut run = || -> Result<u64, String> {
+        let mut file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 64 * 1024];
+        let (mut size, mut step) = (0u64, 0u64);
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            size += n as u64;
+            step += n as u64;
+            if size > max {
+                return Err("Download is larger than expected".into());
+            }
+            if step >= 256 * 1024 {
+                on_bytes(step);
+                step = 0;
+            }
+        }
+        if step > 0 {
+            on_bytes(step);
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
+        Ok(size)
+    };
+    let r = run();
+    if r.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    r
+}

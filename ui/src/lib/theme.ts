@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { setLiquidGlassEffect } from "tauri-plugin-liquid-glass-api";
 import type { Settings } from "../api";
+import { isIdle, onIdle } from "./activity";
 
 export const DEFAULT_ACCENT: [number, number, number] = [27, 217, 106];
 export const ACCENT_PRESETS: [string, [number, number, number]][] = [
@@ -10,6 +11,11 @@ export const ACCENT_PRESETS: [string, [number, number, number]][] = [
 ];
 
 const mixBlack = (c: [number, number, number], t: number) => c.map((v) => Math.round(v * (1 - t)));
+
+// Liquid glass is only painted while the window is active; idle (minimized / unfocused) falls back to the flat default.
+let wantGlass = false;
+const paintGlass = () => document.documentElement.classList.toggle("glass", wantGlass && !isIdle());
+onIdle(paintGlass);
 
 /** Applies the saved preferences to the document (CSS variables + `glass` class + dock variant). */
 export function applyTheme(s: Settings) {
@@ -20,7 +26,8 @@ export function applyTheme(s: Settings) {
   root.style.setProperty("--accent-dim", `rgb(${mixBlack(a, 0.2).join(" ")})`);
   root.style.setProperty("--accent-rgb", a.join(", "));
   root.style.setProperty("--on-accent", lum > 120 ? `rgb(${mixBlack(a, 0.9).join(" ")})` : "#fff");
-  root.classList.toggle("glass", s.glass);
+  wantGlass = s.glass;
+  paintGlass();
   root.dataset.dock = String(s.dock);
   void applyNativeGlass(s.glass);
 }

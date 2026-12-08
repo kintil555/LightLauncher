@@ -2,6 +2,8 @@
 // Large 3D player: spins slowly, drag to rotate (egui `draw_player` preview).
 import { SkinViewer } from "skinview3d";
 import { onMounted, onUnmounted, ref, watch } from "vue";
+import { isIdle, onIdle } from "../lib/activity";
+let offIdle: (() => void) | undefined;
 
 const props = defineProps<{ skin: string | null; slim: boolean; cape: string | null; empty: string }>();
 const box = ref<HTMLElement>();
@@ -23,7 +25,7 @@ function tick(t: number) {
   last = t;
   if (dragX === null) yaw += dt * 0.5;
   viewer?.playerWrapper.rotation.set(0.18, yaw, 0);
-  raf = requestAnimationFrame(tick);
+  raf = isIdle() ? 0 : requestAnimationFrame(tick);
 }
 const down = (e: PointerEvent) => {
   dragX = e.clientX;
@@ -45,9 +47,11 @@ onMounted(() => {
   });
   ro.observe(box.value!);
   raf = requestAnimationFrame(tick);
+  offIdle = onIdle((i) => { if (!i && !raf) { last = 0; raf = requestAnimationFrame(tick); } });
   void show();
 });
 onUnmounted(() => {
+  offIdle?.();
   cancelAnimationFrame(raf);
   ro?.disconnect();
   viewer?.dispose();

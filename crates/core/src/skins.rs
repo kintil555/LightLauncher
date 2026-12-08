@@ -141,7 +141,7 @@ pub fn select(id: &str) -> Result<Saved, String> {
 // ---------- Mojang API ----------
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().user_agent("LightLauncher").timeout(Duration::from_secs(25)).build()
+    ureq::AgentBuilder::new().user_agent("EmeraldLauncher").timeout(Duration::from_secs(25)).build()
 }
 
 fn err_text(e: ureq::Error) -> String {
@@ -232,7 +232,7 @@ pub fn mark_imported(uuid: &str) -> Result<Saved, String> {
 }
 
 fn upload_skin(token: &str, png: &[u8], slim: bool) -> Result<(), String> {
-    let b = "----LightLauncherBoundary7MA4YWxkTrZu0gW";
+    let b = "----EmeraldLauncherBoundary7MA4YWxkTrZu0gW";
     let mut body: Vec<u8> = Vec::with_capacity(png.len() + 400);
     let variant = if slim { "slim" } else { "classic" };
     write!(body, "--{b}\r\nContent-Disposition: form-data; name=\"variant\"\r\n\r\n{variant}\r\n").map_err(|e| e.to_string())?;

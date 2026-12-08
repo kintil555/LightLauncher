@@ -129,7 +129,7 @@ async function toggle() {
   <div class="shell">
     <header class="top glassy" data-tauri-drag-region>
       <img src="/logo.png" width="28" height="28" alt="" data-tauri-drag-region />
-      <strong class="name" data-tauri-drag-region>LightLauncher</strong>
+      <strong class="name" data-tauri-drag-region>EmeraldLauncher</strong>
       <button class="hbtn" title="Back" :disabled="trail.list.length < 2" @click="nav.back()"><Icon n="back" :size="17" /></button>
       <button class="hbtn" title="Forward" :disabled="!trail.fwd.length" @click="nav.forward()"><Icon n="fwd" :size="17" /></button>
       <nav class="crumbs" data-tauri-drag-region>

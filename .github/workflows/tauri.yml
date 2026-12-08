@@ -17,12 +17,12 @@ jobs:
         working-directory: ui
         run: npm install
       - name: Core tests
-        run: cargo test -p lightlauncher-core
+        run: cargo test -p emeraldlauncher-core
       # `tauri build` runs `npm --prefix ../ui run build` (beforeBuildCommand) and embeds ui/dist in the exe
       - name: Build Tauri app
         run: npx --prefix ui tauri build --no-bundle
       - uses: actions/upload-artifact@v4
         with:
-          name: lightlauncher-tauri-windows
-          path: target/release/lightlauncher-tauri.exe
+          name: emeraldlauncher-tauri-windows
+          path: target/release/emeraldlauncher-tauri.exe
           if-no-files-found: error

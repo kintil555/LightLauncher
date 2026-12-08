@@ -1,8 +1,8 @@
 [package]
-name = "lightlauncher-core"
+name = "emeraldlauncher-core"
 version = "0.1.0"
 edition = "2021"
-description = "LightLauncher backend shared by the egui app and the Tauri app (no UI dependencies)"
+description = "EmeraldLauncher backend shared by the egui app and the Tauri app (no UI dependencies)"
 build = "build.rs"
 
 [dependencies]

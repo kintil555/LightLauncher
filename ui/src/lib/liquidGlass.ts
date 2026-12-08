@@ -22,7 +22,17 @@ let on = false, uid = 0, scanRaf = 0, moveRaf = 0, px = 0, py = 0;
 const supported = () => typeof CSS !== "undefined" && CSS.supports("backdrop-filter", 'url("#a")') && !/Mac|iPhone|iPad/i.test(navigator.platform);
 
 /** RGBA data URL: R/G = inward displacement vector, 128 = none. Only the bezel band of the rounded rect is non-neutral. */
+const lensCache = new Map<string, string>(); // keyed by geometry; capped so it cannot grow without bound
 function lensMap(w: number, h: number, r: number, bezel: number): string {
+  const key = `${w}x${h}r${r.toFixed(1)}b${bezel.toFixed(1)}`;
+  const hit = lensCache.get(key);
+  if (hit) return hit;
+  const url = lensMapRaw(w, h, r, bezel);
+  if (lensCache.size >= 40) lensCache.delete(lensCache.keys().next().value as string);
+  lensCache.set(key, url);
+  return url;
+}
+function lensMapRaw(w: number, h: number, r: number, bezel: number): string {
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const g = c.getContext("2d")!;
@@ -143,6 +153,7 @@ function disable() {
   mo?.disconnect(); mo = null;
   for (const e of [...entries.values()]) detach(e);
   document.documentElement.classList.remove("lg-refract");
+  lensCache.clear();
 }
 
 export function installLiquidGlass() {

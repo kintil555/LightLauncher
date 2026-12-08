@@ -12,7 +12,7 @@ NEVER been compiled — expect to fix small errors from the first CI run.
 - `crates/core` — backend crate (UI-free). Moved: `modrinth`, `nbt`, `files`, `jarmeta`, `seedgen`, `auth`, `config`, `content`,
   `curseforge`, `hub`, `launch`, `loader`, `modpack`, `mojang`, `runtime`, `store`, plus new `notify` (`Notify` callback),
   `html` (HTML→markdown, was in `md.rs`) and `settings` (data half of `appsettings.rs`).
-  The egui app re-exports them in `src/main.rs` (`pub use lightlauncher_core::{...}`) so `crate::modrinth` still resolves;
+  The egui app re-exports them in `src/main.rs` (`pub use emeraldlauncher_core::{...}`) so `crate::modrinth` still resolves;
   egui call sites pass `nfy(ctx)` (wraps `ctx.request_repaint()` in a `Notify`).
 - `src-tauri` — Tauri app. Commands: Modrinth (`search_projects`, `project_info`, `project_versions`), versions (`game_versions`, `loader_list`, `loader_versions`),
   instances (`list/create/update/delete/duplicate_instance`, `play`, `stop`, `running_instances`, `instance_logs`, `instance_content`,
@@ -34,7 +34,7 @@ NEVER been compiled — expect to fix small errors from the first CI run.
 - New Rust commands (not compiled locally, CI is the compiler): `instance_info`, `content_meta`, `resolve_installed`, `add_content`, `pick_files`
 
 ## Next (in this order)
-1. Fix the first CI run (`migration` workflow: `cargo check --workspace`, `cargo test -p lightlauncher-core`, `npm run build`).
+1. Fix the first CI run (`migration` workflow: `cargo check --workspace`, `cargo test -p emeraldlauncher-core`, `npm run build`).
 2. Pages still missing: Skins (3D preview via skinview3d or three.js; `src/skins.rs` + `skinview.rs` still egui), account window
    (`auth` is in core, needs `login_start`/`account` commands + event), modpacks (`modpack` is in core, needs commands + Discover tab),
    project page (description via `project_info`), Home world thumbnails (`nbt` in core), instance settings (Java/RAM/launch opts via `update_instance`),

@@ -1,7 +1,7 @@
-//! Tauri shell. Every command is a thin wrapper over `lightlauncher-core`; blocking work runs on
+//! Tauri shell. Every command is a thin wrapper over `emeraldlauncher-core`; blocking work runs on
 //! Tauri's async runtime threads (`async` commands + `spawn_blocking`) so the UI never freezes.
 //! Long jobs (downloads, launch) run on core threads and report through the `progress` event.
-use lightlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, settings, skins, store, thumb, updater, Notify};
+use emeraldlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, settings, skins, store, thumb, updater, Notify};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -502,7 +502,7 @@ fn login_webview(app: AppHandle, state: State<'_, AppState>) {
             if start.elapsed() > Duration::from_secs(600) {
                 break Err("Sign-in timed out".to_string());
             }
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(150));
         };
         let _ = win.destroy();
         if result.is_ok() {
@@ -1150,12 +1150,19 @@ pub fn run() {
                 let app_handle = app.handle().clone();
                 let event_window = main_window.clone();
                 let was_minimized = Arc::new(AtomicBool::new(false));
+                let follow_up = Arc::new(AtomicBool::new(false));
                 main_window.on_window_event(move |_| {
                     sync_webview_visibility(&app_handle, &event_window, &was_minimized);
-                    // second pass after the OS finished the transition (same as Modrinth's 100 ms follow-up)
-                    let (a, w, m) = (app_handle.clone(), event_window.clone(), was_minimized.clone());
+                    // second pass after the OS finished the transition (same as Modrinth's 100 ms follow-up).
+                    // One pending pass at a time: this handler fires on every move/resize event, and it used to
+                    // spawn an OS thread for each of them.
+                    if follow_up.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
+                    let (a, w, m, f) = (app_handle.clone(), event_window.clone(), was_minimized.clone(), follow_up.clone());
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(100));
+                        f.store(false, Ordering::SeqCst);
                         sync_webview_visibility(&a, &w, &m);
                     });
                 });
@@ -1253,5 +1260,5 @@ pub fn run() {
             save_settings,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running LightLauncher");
+        .expect("error while running EmeraldLauncher");
 }
