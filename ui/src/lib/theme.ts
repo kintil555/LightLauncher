@@ -1,4 +1,4 @@
-// Look preferences (accent, frosted glass, dock layout), ported from src/theme.rs of the egui app.
+// Look preferences (accent, liquid glass, dock layout), ported from src/theme.rs of the egui app.
 import { invoke } from "@tauri-apps/api/core";
 import { setLiquidGlassEffect } from "tauri-plugin-liquid-glass-api";
 import type { Settings } from "../api";

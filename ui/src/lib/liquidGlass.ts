@@ -1,4 +1,5 @@
-// Liquid glass for the frosted theme (html.glass). WebView2/Chromium only does real refraction; other engines keep
+// Liquid glass theme (html.glass). Marks elements with a data-lg attribute (never a class: Vue rewrites `class` on every
+// :class change, which used to wipe the marker and make the rim vanish on press / when a menu opened). WebView2/Chromium only does real refraction; other engines keep
 // the plain blur through the CSS fallback in styles/liquid-glass.css.
 //
 // Per element: a displacement map (canvas) for its exact size + corner radius is fed to an SVG filter used as
@@ -7,7 +8,7 @@
 // bright arc follows the cursor (--lg-a).
 
 const THICK = ".veil > .modal, .veil > .win, .pop, .notice"; // refract + rim + tint
-const FLOAT = ".floating .dbtn:not(.on)"; // light refraction, no rim pseudo (reveal.ts owns ::before/::after)
+const FLOAT = ".floating .dbtn, .floating .sel"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
 const BAR = "header.top, .dock.wide"; // full-bleed bars: sheen + hairlines only, nothing to refract at the window edge
 const SEL = `${THICK}, ${FLOAT}, ${BAR}`;
 
@@ -67,8 +68,8 @@ function build(e: Entry) {
   if (w < 24 || h < 24 || w * h > 1_400_000) return;
   const cs = getComputedStyle(el);
   const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, w / 2, h / 2);
-  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 26 : 12, Math.min(w, h) / 2 - 1));
-  const scale = el.matches(THICK) ? 46 : 26; // max sample offset = scale / 2 px
+  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 34 : 16, Math.min(w, h) / 2 - 1));
+  const scale = el.matches(THICK) ? 66 : 40; // max sample offset = scale / 2 px
   const id = e.filter?.id ?? `lg${++uid}`;
   const f = e.filter ?? document.createElementNS(NS, "filter");
   f.id = id;
@@ -82,14 +83,15 @@ function build(e: Entry) {
     ch(1, "r") + ch(0.93, "g") + ch(0.86, "b") +
     `<feBlend in="cr" in2="cg" mode="screen" result="rg"/><feBlend in="rg" in2="cb" mode="screen"/>`;
   if (!e.filter) { ensureHost().appendChild(f); e.filter = f; }
-  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? 9 : 6}px) url(#${id}) saturate(1.7) brightness(1.07)`);
+  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? 7 : 4}px) url(#${id}) saturate(1.9) brightness(1.1) contrast(1.04)`);
 }
+
+const kind = (el: HTMLElement) => (el.matches(THICK) ? "thick" : el.matches(BAR) ? "bar" : "float");
 
 function attach(el: HTMLElement) {
   const e: Entry = { el, rim: el.matches(THICK) };
   entries.set(el, e);
-  el.classList.add("lg");
-  if (e.rim) el.classList.add("lg-thick");
+  el.dataset.lg = kind(el);
   if (getComputedStyle(el).position === "static") el.style.position = "relative";
   if (el.matches(BAR)) return; // no refraction for full-bleed bars
   e.ro = new ResizeObserver(() => { clearTimeout(e.t); e.t = window.setTimeout(() => build(e), 60); });
@@ -99,14 +101,17 @@ function attach(el: HTMLElement) {
 function detach(e: Entry) {
   e.ro?.disconnect(); clearTimeout(e.t);
   e.filter?.remove();
-  e.el.classList.remove("lg", "lg-thick");
+  delete e.el.dataset.lg;
   e.el.style.removeProperty("--lg-bf"); e.el.style.removeProperty("--lg-a");
   entries.delete(e.el);
 }
 
 function scan() {
   scanRaf = 0;
-  for (const e of [...entries.values()]) if (!e.el.isConnected) detach(e);
+  for (const e of [...entries.values()]) {
+    if (!e.el.isConnected) detach(e);
+    else if (!e.el.dataset.lg) e.el.dataset.lg = kind(e.el); // something rewrote the attributes: put the marker back
+  }
   for (const el of document.querySelectorAll<HTMLElement>(SEL)) if (!entries.has(el)) attach(el);
 }
 const queueScan = () => { if (!scanRaf) scanRaf = requestAnimationFrame(scan); };

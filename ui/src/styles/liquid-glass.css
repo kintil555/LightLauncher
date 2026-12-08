@@ -1,33 +1,62 @@
-/* Liquid glass (lib/liquidGlass.ts adds .lg / .lg-thick while html.glass is on). !important beats the scoped
-   per-component rules (`html.glass .win`, `.pop`, ...) without touching those files. */
-html.glass .lg {
-  --lg-a: 315deg; /* light from the top-left until the cursor moves */
-  backdrop-filter: var(--lg-bf, blur(18px) saturate(1.6)) !important;
-  -webkit-backdrop-filter: var(--lg-bf, blur(18px) saturate(1.6)) !important;
+/* LIQUID GLASS (Preferences > Look > Liquid glass; html.glass). Three layers:
+   1. [data-lg] surfaces (bars, modals, popups, dock): real refraction (lib/liquidGlass.ts) + specular rim.
+   2. Controls (cards, buttons, chips, inputs): CSS-only liquid look, no backdrop-filter (WebView2 flashes black
+      when one sits on an ancestor of a video iframe).
+   3. Accent controls: glossy top highlight.
+   The marker is a data attribute, never a class, because Vue overwrites `class` on every :class change.
+   !important beats the scoped per-component rules without touching those files. */
+html.glass {
+  --lg-sheen: radial-gradient(130% 90% at 6% 0%, rgba(255, 255, 255, .24), transparent 56%), linear-gradient(145deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, .02) 50%, rgba(255, 255, 255, .09));
+  --lg-rim: inset 0 1px 0 rgba(255, 255, 255, .55), inset 1px 0 0 rgba(255, 255, 255, .2), inset 0 -1px 0 rgba(255, 255, 255, .14), inset -1px 0 0 rgba(255, 255, 255, .08), inset 0 0 22px rgba(255, 255, 255, .08);
+  --card: rgba(255, 255, 255, .06); --card-hover: rgba(255, 255, 255, .15); --panel: rgba(255, 255, 255, .05);
+}
+
+/* ---- 1. refractive surfaces ---- */
+html.glass [data-lg] {
+  --lg-a: 315deg; /* light from the top-left until the cursor moves (liquidGlass.ts sets it inline) */
+  backdrop-filter: var(--lg-bf, blur(22px) saturate(1.8) brightness(1.08)) !important;
+  -webkit-backdrop-filter: var(--lg-bf, blur(22px) saturate(1.8) brightness(1.08)) !important;
   border-color: transparent !important;
-  box-shadow:
-    0 22px 56px rgba(4, 6, 18, .42), 0 3px 10px rgba(4, 6, 18, .22),
-    inset 0 1px 0 rgba(255, 255, 255, .42), inset 1px 0 0 rgba(255, 255, 255, .12),
-    inset 0 -1px 0 rgba(255, 255, 255, .1), inset 0 0 26px rgba(255, 255, 255, .07) !important;
+  box-shadow: 0 24px 60px rgba(4, 6, 18, .42), 0 3px 10px rgba(4, 6, 18, .22), var(--lg-rim) !important;
 }
-/* thick glass: clear body, a soft diagonal sheen, no opaque fill */
-html.glass .lg.lg-thick {
-  background:
-    radial-gradient(130% 80% at 8% 0%, rgba(255, 255, 255, .17), transparent 55%),
-    linear-gradient(140deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, .02) 48%, rgba(255, 255, 255, .07)),
-    rgba(14, 17, 34, .46) !important;
-}
-html.glass .lg.lg-thick::after {
-  content: ""; position: absolute; inset: 0; z-index: 3; padding: 1.25px; border-radius: inherit; pointer-events: none;
-  /* two arcs: a bright one facing the light and a weaker one on the far side, like a real bevel */
-  background: conic-gradient(from calc(var(--lg-a) - 90deg), rgba(255, 255, 255, .06) 0%, rgba(255, 255, 255, .95) 25%, rgba(255, 255, 255, .06) 50%, rgba(255, 255, 255, .06) 62%, rgba(255, 255, 255, .5) 75%, rgba(255, 255, 255, .06) 88%, rgba(255, 255, 255, .06) 100%);
+html.glass [data-lg="thick"] { background: var(--lg-sheen), rgba(14, 17, 34, .4) !important; }
+html.glass [data-lg="thick"]::after {
+  content: ""; position: absolute; inset: 0; z-index: 3; padding: 1.5px; border-radius: inherit; pointer-events: none;
+  background: conic-gradient(from calc(var(--lg-a) - 90deg), rgba(255, 255, 255, .05) 0%, rgba(255, 255, 255, 1) 25%, rgba(255, 255, 255, .05) 50%, rgba(255, 255, 255, .05) 62%, rgba(255, 255, 255, .55) 75%, rgba(255, 255, 255, .05) 88%, rgba(255, 255, 255, .05) 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-/* title bar + wide dock: glass hairlines instead of a hard border */
-html.glass header.top.lg { background: linear-gradient(rgba(255, 255, 255, .13), rgba(255, 255, 255, .05)) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 -1px 0 rgba(255, 255, 255, .14), 0 8px 24px rgba(4, 6, 18, .25) !important; }
-html.glass .dock.wide.lg { background: linear-gradient(rgba(255, 255, 255, .06), rgba(255, 255, 255, .13)) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 -8px 24px rgba(4, 6, 18, .25) !important; }
-/* floating dock buttons: smaller glass pills */
-html.glass .floating .lg { background: linear-gradient(145deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .05)) !important; box-shadow: 0 8px 22px rgba(4, 6, 18, .32), inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(255, 255, 255, .12), inset 0 0 14px rgba(255, 255, 255, .08) !important; }
-html.glass .veil { background: rgba(6, 8, 20, .42) !important; }
-@media (prefers-reduced-transparency: reduce) { html.glass .lg { backdrop-filter: blur(24px) !important; -webkit-backdrop-filter: blur(24px) !important; } }
+html.glass [data-lg="bar"] { background: var(--lg-sheen), rgba(14, 17, 34, .28) !important; border-radius: 0; }
+html.glass header.top[data-lg] { box-shadow: 0 10px 28px rgba(4, 6, 18, .3), inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(255, 255, 255, .22) !important; }
+html.glass .dock.wide[data-lg] { box-shadow: 0 -10px 28px rgba(4, 6, 18, .3), inset 0 1px 0 rgba(255, 255, 255, .5) !important; }
+/* dock pills: refractive glass that keeps its rim while pressed, hovered, active or with the instance menu open */
+html.glass .floating [data-lg] { background: var(--lg-sheen), rgba(255, 255, 255, .05) !important; box-shadow: 0 10px 26px rgba(4, 6, 18, .34), var(--lg-rim) !important; }
+html.glass .floating .dbtn[data-lg]:hover:not(.on) { box-shadow: 0 12px 30px rgba(4, 6, 18, .38), 0 0 18px color-mix(in srgb, var(--accent) 38%, transparent), var(--lg-rim) !important; }
+html.glass [data-lg]:active { filter: brightness(1.12); }
+/* the selected tab sits on the accent pill (.hl): no blur over it, but the rim stays */
+html.glass .floating .dbtn.on[data-lg], html.glass .dbtn.on[data-lg] { background: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 0 0 1px rgba(255, 255, 255, .28) !important; }
+html.glass .wide .dbtn[data-lg] { background: transparent !important; box-shadow: none !important; backdrop-filter: none !important; }
+html.glass .wide .dbtn.on[data-lg] { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 0 0 1px rgba(255, 255, 255, .28) !important; }
+html.glass .veil { background: rgba(6, 8, 20, .38) !important; }
+
+/* ---- 2. controls: CSS-only liquid ---- */
+html.glass .card, html.glass .chip, html.glass .lbl, html.glass .inp, html.glass select.inp, html.glass .progress {
+  background: var(--lg-sheen), rgba(255, 255, 255, .04);
+  box-shadow: var(--lg-rim), 0 8px 22px rgba(4, 6, 18, .2);
+}
+html.glass .chip.on { background: linear-gradient(180deg, rgba(255, 255, 255, .4), rgba(255, 255, 255, 0) 55%), var(--accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), inset 0 0 0 1px rgba(255, 255, 255, .25), 0 0 16px color-mix(in srgb, var(--accent) 40%, transparent); }
+html.glass .btn:not(.accent):not(.danger) { background: var(--lg-sheen), rgba(255, 255, 255, .05); box-shadow: var(--lg-rim), 0 6px 16px rgba(4, 6, 18, .24); }
+html.glass .btn:active:not(:disabled) { transform: scale(.97); filter: brightness(1.15); }
+html.glass .hbtn:hover:not(:disabled), html.glass .opt:hover { background: var(--lg-sheen), rgba(255, 255, 255, .08); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), inset 0 0 0 1px rgba(255, 255, 255, .12); }
+
+/* ---- 3. accent controls: glossy ---- */
+html.glass .btn.accent, html.glass .btn.danger {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 52%), linear-gradient(135deg, color-mix(in srgb, var(--b) var(--d), #000), color-mix(in srgb, var(--b) var(--l), #fff));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), inset 0 0 0 1px rgba(255, 255, 255, .28), inset 0 -6px 12px rgba(255, 255, 255, .1), 0 6px 18px color-mix(in srgb, var(--b) 40%, transparent);
+}
+html.glass .go:not(:disabled), html.glass .hl {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 52%), linear-gradient(135deg, color-mix(in srgb, var(--accent) 78%, #000), color-mix(in srgb, var(--accent) 58%, #fff));
+  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, .8), inset 0 0 0 1px rgba(255, 255, 255, .3), inset 0 -6px 12px rgba(255, 255, 255, .1);
+}
+html.glass .go.stop:not(:disabled) { background: linear-gradient(180deg, rgba(255, 255, 255, .42), rgba(255, 255, 255, 0) 52%), linear-gradient(135deg, color-mix(in srgb, var(--danger) 78%, #000), color-mix(in srgb, var(--danger) 58%, #fff)); }
+@media (prefers-reduced-transparency: reduce) { html.glass [data-lg] { backdrop-filter: blur(24px) !important; -webkit-backdrop-filter: blur(24px) !important; } }

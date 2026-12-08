@@ -219,7 +219,7 @@ onUnmounted(() => {
                 <h4>Appearance</h4><p class="muted">Pick how the whole launcher looks.</p>
                 <div class="two">
                   <PrefCard title="Default" sub="Flat dark surfaces" :selected="!app.settings.glass" :glass="false" :dock="dock" @click="patch({ glass: false })" />
-                  <PrefCard title="Frosted glass" sub="Translucent, blurred panels" :selected="app.settings.glass" :glass="true" :dock="dock" @click="patch({ glass: true })" />
+                  <PrefCard title="Liquid glass" sub="Refractive glass with light-catching edges" :selected="app.settings.glass" :glass="true" :dock="dock" @click="patch({ glass: true })" />
                 </div>
               </section>
               <section>
