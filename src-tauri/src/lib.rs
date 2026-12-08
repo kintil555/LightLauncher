@@ -440,6 +440,58 @@ fn login_start(app: AppHandle, state: State<'_, AppState>, client_id: String) ->
     Ok(())
 }
 
+const SIGNIN_REDIRECT: &str = "https://login.live.com/oauth20_desktop.srf";
+
+/// Modrinth-style sign-in: Microsoft's page in its own window, watched until it lands on the desktop redirect
+/// (`apps/app/src/api/auth.rs` `sign_in`). No Azure client ID needed (official launcher title ID + SISU).
+#[tauri::command(async)]
+fn login_webview(app: AppHandle, state: State<'_, AppState>) {
+    let auth_state = state.auth.clone();
+    let handle = app.clone();
+    auth::start_webview_login(state.auth.clone(), state.account.clone(), notifier(&app), move |url| {
+        use tauri::{WebviewUrl, WebviewWindowBuilder};
+        if let Some(old) = handle.get_webview_window("signin") {
+            let _ = old.destroy();
+        }
+        let target: tauri::Url = url.parse().map_err(|e: <tauri::Url as std::str::FromStr>::Err| e.to_string())?;
+        let win = WebviewWindowBuilder::new(&handle, "signin", WebviewUrl::External(target))
+            .title("Sign in with Microsoft")
+            .always_on_top(true)
+            .min_inner_size(500.0, 500.0)
+            .inner_size(1000.0, 700.0)
+            .focused(true)
+            .center()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let _ = win.request_user_attention(Some(tauri::UserAttentionType::Critical));
+        let start = std::time::Instant::now();
+        let result = loop {
+            // window closed by the user
+            if win.title().is_err() {
+                break Err("Cancelled".to_string());
+            }
+            // "Cancel" in the account dialog
+            if !matches!(*auth_state.lock().unwrap(), auth::Auth::Working(_)) {
+                break Err("Cancelled".to_string());
+            }
+            if let Ok(u) = win.url() {
+                if u.as_str().starts_with(SIGNIN_REDIRECT) && u.query_pairs().any(|(k, _)| k == "code" || k == "error") {
+                    break Ok(u.to_string());
+                }
+            }
+            if start.elapsed() > Duration::from_secs(600) {
+                break Err("Sign-in timed out".to_string());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let _ = win.destroy();
+        if result.is_ok() {
+            *auth_state.lock().unwrap() = auth::Auth::Working("Signing in to Minecraft…".into());
+        }
+        result
+    });
+}
+
 #[tauri::command(async)]
 fn login_cancel(state: State<'_, AppState>) {
     *state.auth.lock().unwrap() = auth::Auth::Idle;
@@ -845,6 +897,46 @@ window.lbApply=function(){
 };
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',window.lbApply);else window.lbApply();
 window.addEventListener('hashchange',window.lbApply);
+/* Full page: the explorer box (common ancestor of the seed form and the map canvas) is pinned over the whole
+   webview, and every box between it and the canvas is stretched, so the map fills the view instead of a strip. */
+function imp(el,k,v){el.style.setProperty(k,v,'important');}
+var fitted=null;
+function lbFit(){
+ var cvs=[].slice.call(document.querySelectorAll('canvas')).filter(function(c){var r=c.getBoundingClientRect();return r.width>150&&r.height>80;});
+ if(!cvs.length)return;
+ var area=function(c){var r=c.getBoundingClientRect();return r.width*r.height;};
+ cvs.sort(function(a,b){return area(b)-area(a);});
+ var cv=cvs[0];
+ if(fitted&&fitted.cv===cv&&fitted.root.isConnected)return;
+ var inp=document.querySelector('input[aria-label*="seed" i],input[name*="seed" i],input[id*="seed" i],input[placeholder*="seed" i]');
+ var root=cv.parentElement;
+ if(inp){while(root&&!root.contains(inp))root=root.parentElement;}
+ if(!root||root===document.body||root===document.documentElement){root=cv.parentElement;for(var i=0;i<3&&root.parentElement&&root.parentElement!==document.body;i++)root=root.parentElement;}
+ imp(document.documentElement,'overflow','hidden');imp(document.body,'overflow','hidden');
+ imp(root,'position','fixed');imp(root,'inset','0');imp(root,'width','100vw');imp(root,'height','100vh');
+ imp(root,'max-width','none');imp(root,'max-height','none');imp(root,'margin','0');imp(root,'z-index','2147483000');
+ imp(root,'overflow','hidden');imp(root,'box-sizing','border-box');
+ var chain=[],e=cv.parentElement;
+ while(e&&e!==root){chain.unshift(e);e=e.parentElement;}
+ var parent=root;
+ chain.forEach(function(el){
+  var cs=getComputedStyle(parent);
+  if(cs.display.indexOf('grid')>=0){
+   var rows=cs.gridTemplateRows.split(/\s+/).filter(Boolean);
+   if(rows.length>1){var top=el.getBoundingClientRect().top-parent.getBoundingClientRect().top,acc=0,idx=rows.length-1,gap=parseFloat(cs.rowGap)||0;
+    for(var j=0;j<rows.length;j++){if(top<acc+(parseFloat(rows[j])||0)-1){idx=j;break;}acc+=(parseFloat(rows[j])||0)+gap;}
+    imp(parent,'grid-template-rows',rows.map(function(r,k){return k===idx?'minmax(0,1fr)':'auto';}).join(' '));}
+   imp(el,'height','auto');imp(el,'align-self','stretch');}
+  else if(cs.display.indexOf('flex')>=0&&cs.flexDirection.indexOf('row')===0){imp(el,'align-self','stretch');imp(el,'height','auto');}
+  else{if(cs.display.indexOf('flex')<0){imp(parent,'display','flex');imp(parent,'flex-direction','column');}imp(el,'flex','1 1 0');imp(el,'height','auto');}
+  imp(el,'min-height','0');imp(el,'max-height','none');
+  parent=el;
+ });
+ fitted={cv:cv,root:root};
+ setTimeout(function(){window.dispatchEvent(new Event('resize'));},50);
+}
+setInterval(lbFit,1000);
+window.addEventListener('load',lbFit);
 })();"#;
 
 fn map_url_ok(u: &tauri::Url) -> bool {
@@ -1068,6 +1160,7 @@ pub fn run() {
             import_modpack,
             account_state,
             login_start,
+            login_webview,
             login_cancel,
             sign_out,
             skins_list,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { loginCancel, loginStart, onProgress, openUrl, signOut } from "../api";
+import { loginCancel, loginStart, loginWebview, onProgress, openUrl, signOut } from "../api";
 import { app, refreshApp } from "../app";
 import Modal from "./Modal.vue";
 
@@ -14,6 +14,15 @@ async function login() {
   error.value = "";
   try {
     await loginStart(clientId.value);
+    await refreshApp();
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+async function loginMs() {
+  error.value = "";
+  try {
+    await loginWebview();
     await refreshApp();
   } catch (e) {
     error.value = String(e);
@@ -55,11 +64,15 @@ async function out() {
     </template>
     <template v-else>
       <div class="muted">Sign in with a Microsoft account that owns Minecraft: Java Edition to play online.</div>
-      <label>Azure application (client) ID</label>
-      <input v-model="clientId" class="inp" placeholder="00000000-0000-0000-0000-000000000000" />
       <div v-if="app.acc.auth.state === 'error'" class="err">{{ app.acc.auth.message }}</div>
       <div v-if="error" class="err">{{ error }}</div>
-      <div class="row"><button class="btn accent" @click="login">Sign in</button></div>
+      <div class="row"><button class="btn accent wide" @click="loginMs">Sign in with Microsoft</button></div>
+      <details class="adv">
+        <summary class="muted">Use device code (own Azure client ID)</summary>
+        <label>Azure application (client) ID</label>
+        <input v-model="clientId" class="inp" placeholder="00000000-0000-0000-0000-000000000000" />
+        <div class="row"><button class="btn" @click="login">Sign in with code</button></div>
+      </details>
     </template>
   </Modal>
 </template>
@@ -67,4 +80,7 @@ async function out() {
 <style scoped>
 .big { font-size: 20px; }
 .code { font-size: 34px; letter-spacing: 3px; }
+.wide { flex: 1; justify-content: center; }
+.adv { margin-top: 6px; }
+.adv summary { cursor: pointer; font-size: 13px; }
 </style>

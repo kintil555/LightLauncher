@@ -103,6 +103,7 @@ export type AuthInfo =
 export interface AccountState { account: { name: string; uuid: string } | null; auth: AuthInfo; client_id: string }
 export const accountState = () => invoke<AccountState>("account_state");
 export const loginStart = (clientId: string) => invoke<void>("login_start", { clientId });
+export const loginWebview = () => invoke<void>("login_webview");
 export const signOut = () => invoke<void>("sign_out");
 
 // ---------- skins ----------

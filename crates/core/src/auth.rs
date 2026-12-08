@@ -156,3 +156,43 @@ pub fn start_login(client_id: String, state: AuthState, slot: AccountSlot, ctx: 
         finish(res, &slot, &set);
     });
 }
+
+/// Modrinth App sign-in (`apps/app/src/api/auth.rs`): the official launcher title ID + SISU, signed in through an
+/// embedded Microsoft page. `authorize` gets the Microsoft authorize URL, blocks until the page lands on
+/// `oauth20_desktop.srf` and returns that redirect URL (or an error, e.g. "Cancelled" when the window is closed).
+pub fn start_webview_login<F>(state: AuthState, slot: AccountSlot, ctx: Notify, authorize: F)
+where
+    F: FnOnce(String) -> Result<String, String> + Send + 'static,
+{
+    *state.lock().unwrap() = Auth::Working("Sign in with Microsoft in the opened window…".into());
+    ctx.request_repaint();
+    std::thread::spawn(move || {
+        let set = |a: Auth| {
+            *state.lock().unwrap() = a;
+            ctx.request_repaint();
+        };
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| http().and_then(|h| {
+            let builder = JavaAuthManager::builder(h).application_config(app_config(constants::JAVA_TITLE_ID));
+            run(&state, |a| matches!(a, Auth::Working(_)), async move {
+                builder
+                    .login_webview(move |url| async move {
+                        let redirect = tokio::task::spawn_blocking(move || authorize(url.to_string()))
+                            .await
+                            .map_err(|e| minecraft_auth::Error::Webview(e.to_string()))?
+                            .map_err(minecraft_auth::Error::Webview)?;
+                        reqwest::Url::parse(&redirect).map_err(|e| minecraft_auth::Error::Webview(e.to_string()))
+                    })
+                    .await
+                    .map_err(|e| match e {
+                        minecraft_auth::Error::Webview(m) => m,
+                        e => e.to_string(),
+                    })
+            })
+        })))
+        .unwrap_or_else(|_| Err("Internal error while signing in".to_string()));
+        match res {
+            Err(e) if e == "Cancelled" => set(Auth::Idle),
+            r => finish(r, &slot, &set),
+        }
+    });
+}

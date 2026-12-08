@@ -6,12 +6,13 @@ import { mapHide, play, stop, onProgress } from "./api";
 import { app, dockInstance, loadSettings, refreshApp, setDockInstance, setOverlay } from "./app";
 import Icon from "./components/Icon.vue";
 import AccountModal from "./components/AccountModal.vue";
+import MiniHead from "./components/MiniHead.vue";
 import Downloads from "./components/Downloads.vue";
 import NewInstance from "./components/NewInstance.vue";
 import SettingsModal from "./components/SettingsModal.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import { ellipsize, loaderIcon, loaderLabel } from "./lib/format";
-import { syncAccount } from "./lib/skins";
+import { loadSkins, skins, syncAccount } from "./lib/skins";
 import { labelOf, setupNav, trail } from "./nav";
 
 const route = useRoute();
@@ -46,7 +47,10 @@ const selBusy = computed(() => !!sel.value && sel.value.id in app.busy);
 const selRunning = computed(() => !!sel.value && app.busy[sel.value.id] === true);
 const runningCount = computed(() => Object.values(app.busy).filter(Boolean).length);
 const crumbs = computed(() => trail.list.map((c) => (c.name === "instance" ? labelOf(c.name, { id: c.path.split("/").pop() }, {}, c.label) : c.label)));
-const accountLabel = computed(() => (app.acc.account ? `Playing as ${app.acc.account.name}` : "Sign in"));
+const accountLabel = computed(() => app.acc.account?.name ?? "Sign in");
+// the account's live skin, else the selected preset (what the Home hero head shows)
+const headSrc = computed(() => skins.profile?.skin ?? (skins.saved.selected ? skins.textures[skins.saved.selected] || null : null));
+onMounted(() => void loadSkins().catch(() => undefined));
 const sub = (i: { loader: string; version: string }) => `${loaderLabel(i.loader)} ${i.version}`;
 
 const ITEMS = {
@@ -137,7 +141,7 @@ async function toggle() {
       <span class="grow" data-tauri-drag-region />
       <span class="pill" :class="{ on: runningCount > 0 }"><i />{{ runningCount ? `${runningCount} running` : "No instances running" }}</span>
       <Downloads />
-      <button class="hbtn account" title="Microsoft account" @click="app.accountOpen = true"><Icon n="user" :size="16" />{{ accountLabel }}</button>
+      <button class="hbtn account" :class="{ signed: !!app.acc.account }" :title="app.acc.account ? `Playing as ${app.acc.account.name}` : 'Microsoft account'" @click="app.accountOpen = true"><MiniHead v-if="app.acc.account" :src="headSrc" :size="22" /><Icon v-else n="user" :size="16" />{{ accountLabel }}</button>
       <button class="hbtn" title="App settings" @click="app.settingsOpen = true"><Icon n="gear" :size="17" /></button>
       <span class="divider" />
       <div class="wins">
@@ -146,7 +150,7 @@ async function toggle() {
         <button class="win close" title="Close" aria-label="Close" @click="win.close()"><Icon n="close" :size="17" :sw="1.5" /></button>
       </div>
     </header>
-    <main class="page" :class="{ withbar: isBar }">
+    <main class="page" :class="{ withbar: isBar, mapmode: route.name === 'seedmap' }">
       <p v-if="error" class="err">{{ error }}</p>
       <router-view />
     </main>
@@ -201,7 +205,8 @@ async function toggle() {
 .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .pill.on { color: var(--accent); }
 .pill.on i { background: var(--accent); }
-.account { color: var(--text); padding: 0 12px; background: var(--card); }
+.account { color: var(--text); padding: 0 12px; background: var(--card); gap: 8px; }
+.account.signed { padding-left: 6px; }
 .divider { width: 1px; height: 20px; margin: 0 6px; background: var(--card-hover); }
 .wins { display: flex; align-self: stretch; }
 .win { width: 46px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--muted); transition: background .12s, color .12s; }
@@ -209,6 +214,9 @@ async function toggle() {
 .win.close:hover { background: rgb(232 17 35); color: #fff; }
 .page { box-sizing: border-box; overflow: auto; padding: 26px 32px 110px; min-height: 0; }
 .page.withbar { padding-bottom: 92px; }
+/* seed map fills the whole page; the native map webview stops above the dock */
+.page.mapmode { overflow: hidden; padding: 12px 16px 112px; }
+.page.mapmode.withbar { padding-bottom: 76px; }
 .fade { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; pointer-events: none; z-index: 5; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 92%, transparent)); }
 html.glass .fade { display: none; }
 

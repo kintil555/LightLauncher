@@ -139,8 +139,8 @@ watch(version, () => {
 </template>
 
 <style scoped>
-.page-map { display: grid; grid-template-rows: auto auto 1fr; height: calc(100vh - 60px - 96px); gap: 8px; }
+.page-map { display: flex; flex-direction: column; height: 100%; gap: 8px; }
 .top { flex-wrap: wrap; }
 h2 { margin: 0; }
-.area { min-height: 200px; padding: 0; }
+.area { flex: 1 1 0; min-height: 0; padding: 0; overflow: hidden; }
 </style>
