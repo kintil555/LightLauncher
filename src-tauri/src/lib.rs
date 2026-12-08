@@ -875,6 +875,8 @@ fn set_webview_visible<R: tauri::Runtime>(webview: &tauri::Webview<R>, visible: 
 /// One map call at a time: overlapping `map_show`s (resize bursts) used to both see "no webview yet" and both try to
 /// create the label `map`.
 static MAP_LOCK: Mutex<()> = Mutex::new(());
+/// Whether the map is meant to be on screen (so a window restore never reveals a parked map).
+static MAP_SHOWN: AtomicBool = AtomicBool::new(false);
 
 fn map_show_blocking(app: AppHandle, target: tauri::Url, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     use tauri::{LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl};
@@ -890,12 +892,14 @@ fn map_show_blocking(app: AppHandle, target: tauri::Url, x: f64, y: f64, w: f64,
         }
         wv.show().map_err(|e| e.to_string())?;
         set_webview_visible(&wv, true);
+        MAP_SHOWN.store(true, Ordering::SeqCst);
         Ok(())
     } else {
         let win = app.get_window("main").ok_or("No main window")?;
         let b = WebviewBuilder::new("map", WebviewUrl::External(target)).initialization_script(MAP_INIT_JS).on_navigation(map_url_ok);
         let wv = win.add_child(b, pos, size).map_err(|e| e.to_string())?;
         set_webview_visible(&wv, true);
+        MAP_SHOWN.store(true, Ordering::SeqCst);
         Ok(())
     }
 }
@@ -920,6 +924,7 @@ async fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -
 async fn map_hide(app: AppHandle) {
     let _ = tauri::async_runtime::spawn_blocking(move || {
         let _g = MAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        MAP_SHOWN.store(false, Ordering::SeqCst);
         if let Some(wv) = app.get_webview("map") {
             let _ = wv.set_position(tauri::PhysicalPosition::new(-10000, -10000));
             let _ = wv.hide();
@@ -927,6 +932,40 @@ async fn map_hide(app: AppHandle) {
         }
     })
     .await;
+}
+
+/// Modrinth App (`apps/app/src/api/ads.rs`, `sync_webview_visibility_for_main_window`): whenever the window is
+/// minimized / restored, every webview's WebView2 controller is switched invisible / visible. Without this, a
+/// WebView2 that was minimized or covered by another app can come back alive but deaf to mouse and keyboard.
+fn sync_webview_visibility(app: &AppHandle, win: &tauri::Window, was_minimized: &AtomicBool) {
+    let minimized = win.is_minimized().unwrap_or(false);
+    if minimized == was_minimized.swap(minimized, Ordering::SeqCst) {
+        return;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut all = Vec::new();
+    for wv in win.webviews() {
+        seen.insert(wv.label().to_string());
+        all.push(wv);
+    }
+    for (_, wv) in app.webviews() {
+        if seen.insert(wv.label().to_string()) {
+            all.push(wv);
+        }
+    }
+    for wv in all {
+        let visible = !minimized && (wv.label() != "map" || MAP_SHOWN.load(Ordering::SeqCst));
+        set_webview_visible(&wv, visible);
+    }
+}
+
+/// Like Modrinth's `show_window`: the window starts hidden and is shown (and focused, once) after Vue has mounted.
+#[tauri::command]
+fn show_window(app: AppHandle) {
+    if let Some(win) = app.get_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }
 
 // ---------- Downloads ----------
@@ -971,6 +1010,26 @@ pub fn run() {
         })
         .setup(|app| {
             config::ensure_file();
+            if let Some(main_window) = app.get_window("main") {
+                let app_handle = app.handle().clone();
+                let event_window = main_window.clone();
+                let was_minimized = Arc::new(AtomicBool::new(false));
+                main_window.on_window_event(move |_| {
+                    sync_webview_visibility(&app_handle, &event_window, &was_minimized);
+                    // second pass after the OS finished the transition (same as Modrinth's 100 ms follow-up)
+                    let (a, w, m) = (app_handle.clone(), event_window.clone(), was_minimized.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(100));
+                        sync_webview_visibility(&a, &w, &m);
+                    });
+                });
+                // safety net: if the UI never reports ready, still show the window
+                let a = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(10));
+                    show_window(a);
+                });
+            }
             updater::cleanup();
             let st = app.state::<AppState>();
             updater::check(app.package_info().version.to_string(), st.updater.clone(), notifier(app.handle()));
@@ -978,6 +1037,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             search_projects,
+            show_window,
             project_info,
             prefetch_project,
             project_members,
