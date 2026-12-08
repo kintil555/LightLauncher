@@ -14,7 +14,7 @@ import PrefCard from "./PrefCard.vue";
 const emit = defineEmits<{ close: [] }>();
 type Tab = "prefs" | "java" | "res" | "dir";
 const tab = ref<Tab>("prefs");
-const TABS: [Tab, string, string][] = [["prefs", "palette", "Preferences"], ["java", "coffee", "Java installations"], ["res", "chart", "Resource management"], ["dir", "folder", "App directory"]];
+const TABS: [Tab, string, string][] = [["prefs", "palette", "Preferences"], ["java", "coffee", "Java installations"], ["res", "chart", "Resource management"], ["dir", "folderopen", "App directory"]];
 const version = ref("");
 const status = ref<[string, boolean] | null>(null);
 /** Destructive buttons need a second click. */
