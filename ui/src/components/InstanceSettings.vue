@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { deleteInstance, duplicateInstance, exportWorld, instanceInfo, instanceWorlds, openInstanceFolder, openPath, pickFile, reinstallInstance, testJava, totalRam, updateInstance, type InstInfo, type Instance, type World } from "../api";
-import { refreshApp } from "../app";
+import { app, refreshApp } from "../app";
+import { forgetIcon } from "../lib/instanceIcon";
 import { loaderIcon, loaderLabel } from "../lib/format";
 import { useLoaderPick } from "../lib/loaderPick";
 import Icon from "./Icon.vue";
@@ -101,7 +102,11 @@ async function del() {
   }
   await run(async () => {
     await deleteInstance(f.id);
+    // drop it from every list right away (sidebar, dock, grid), then resync with the backend
+    app.instances = app.instances.filter((i) => i.id !== f.id);
+    forgetIcon(f.id);
     emit("deleted");
+    void refreshApp();
   });
 }
 </script>

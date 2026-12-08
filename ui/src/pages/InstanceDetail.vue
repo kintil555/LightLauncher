@@ -181,7 +181,7 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
 <template>
   <div v-if="inst" class="stack">
     <div class="row head">
-      <button class="tile" title="Change icon" @click="iconOpen = true"><InstanceIcon :inst="inst" :size="60" :radius="12" /></button>
+      <button class="tile" title="Change icon" aria-label="Change icon" @click="iconOpen = true"><InstanceIcon :inst="inst" :size="60" :radius="12" /><span class="pen"><Icon n="edit" :size="12" /></span></button>
       <div class="grow">
         <h2>{{ inst.name }}</h2>
         <div class="muted">{{ kindLabel(inst.kind) }} {{ inst.version }}  •  {{ info?.jar_ready ? "jar ready" : "jar not downloaded" }}  •  {{ inst.max_ram }} MB</div>
@@ -259,7 +259,9 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
 .head { gap: 14px; }
 h2 { margin: 0; }
 .tile { padding: 0; border: 0; background: none; border-radius: 12px; cursor: pointer; flex: none; transition: transform .12s, box-shadow .12s; }
+.tile { position: relative; }
 .tile:hover { transform: scale(1.05); box-shadow: 0 0 0 2px var(--accent-dim); }
+.pen { position: absolute; right: -5px; bottom: -5px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); border: 2px solid var(--bg); box-shadow: 0 2px 6px rgba(0, 0, 0, .35); pointer-events: none; }
 .big { height: 46px; min-width: 140px; font-size: 18px; border-radius: 14px; }
 .big.sq { min-width: 46px; width: 46px; padding: 0; }
 hr { width: 100%; border: 0; border-top: 1px solid var(--card-hover); margin: 4px 0; }

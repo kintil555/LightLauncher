@@ -319,11 +319,19 @@ fn delete_instance(state: State<'_, AppState>, id: String) -> Result<(), String>
     if state.running.lock().unwrap().contains_key(&id) {
         return Err("Stop the instance before deleting it".into());
     }
-    let _ = std::fs::remove_dir_all(store::instance_dir(&id));
+    // the list entry goes first so the instance disappears at once; a big folder is removed in the background
     let mut all = store::load();
     all.retain(|i| i.id != id);
     store::save(&all);
+    state.pending.lock().unwrap().retain(|i| i.id != id);
     state.logs.lock().unwrap().remove(&id);
+    let dir = store::instance_dir(&id);
+    // renamed first, so a new instance with the same id never sees half-deleted files
+    let trash = dir.with_extension(format!("deleting-{}", std::process::id()));
+    let target = if std::fs::rename(&dir, &trash).is_ok() { trash } else { dir };
+    std::thread::spawn(move || {
+        let _ = std::fs::remove_dir_all(target);
+    });
     Ok(())
 }
 
