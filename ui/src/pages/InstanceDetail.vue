@@ -276,11 +276,11 @@ hr { width: 100%; border: 0; border-top: 1px solid var(--card-hover); margin: 4p
 .off { opacity: .5; }
 .upd { margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: var(--on-accent); background: var(--accent); vertical-align: 1px; }
 .crow.sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
-.rchk { width: 16px; height: 16px; flex: none; margin: 0; cursor: pointer; }
+.rchk { flex: none; }
 .selbar { gap: 8px; min-height: 34px; padding: 0 12px; border-radius: 10px; }
 .selbar.active { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 .chk { gap: 10px; cursor: pointer; }
-.chk input { width: 16px; height: 16px; margin: 0; cursor: pointer; }
+.chk input { margin: 0; }
 /* accent toggle switch */
 .sw { position: relative; flex: none; width: 40px; height: 22px; padding: 0; border: 0; border-radius: 11px; cursor: pointer; background: var(--card-hover); transition: background .18s, box-shadow .18s; }
 .sw i { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .18s cubic-bezier(.2,.8,.2,1), background .18s; }

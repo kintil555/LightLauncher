@@ -240,5 +240,4 @@ h4 { margin: 8px 0 0; font-size: 15px; }
 textarea.inp { resize: vertical; }
 .btn { justify-self: start; }
 input[type="range"] { accent-color: var(--accent); }
-input[type="checkbox"] { accent-color: var(--accent); }
 </style>

@@ -5,7 +5,7 @@ import Modal from "./Modal.vue";
 import Select from "./Select.vue";
 
 /** Version chooser for installing (or updating, `update` = instance id) a modpack. */
-const props = defineProps<{ project: string; update?: string }>();
+const props = defineProps<{ project: string; update?: string; icon?: string }>();
 const emit = defineEmits<{ close: [] }>();
 const versions = ref<ProjVersion[] | null>(null);
 const sel = ref(0);
@@ -23,7 +23,7 @@ async function go() {
   const v = versions.value?.[sel.value];
   if (!v) return;
   try {
-    await installModpack(props.project, v.id, v.url, v.filename, props.update ?? null);
+    await installModpack(props.project, v.id, v.url, v.filename, props.update ?? null, props.icon || null);
     emit("close");
   } catch (e) {
     error.value = String(e);

@@ -190,7 +190,7 @@ async function doInstall() {
       </aside>
     </div>
     <InstallPick v-if="pick" :project="id" :title="title" :ptype="ptype" @close="pick = false" @done="(m: string) => (note = m)" />
-    <PackPick v-if="packPick" :project="id" @close="packPick = false" />
+    <PackPick v-if="packPick" :project="id" :icon="icon" @close="packPick = false" />
     <Lightbox v-if="info && lb >= 0" :items="info.gallery" :start="lb" @close="lb = -1" />
     <Modal v-if="vsel" title="Install version" :width="420" @close="vsel = null">
       <div class="ok">{{ title }} {{ vsel.number }}</div>

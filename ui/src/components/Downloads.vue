@@ -1,25 +1,17 @@
 <script setup lang="ts">
-// Downloads button + popup (egui `downloads_popup`). Opens by itself when a new download starts.
+// Downloads button + popup (egui `downloads_popup`). New downloads are announced by Toasts.vue.
 import { computed, ref, watch } from "vue";
-import { clearFinishedDownloads, downloads, onProgress, type Download } from "../api";
+import { clearFinishedDownloads, onProgress, type Download } from "../api";
+import { dl, dlFailed as failed, dlPct as pct, refreshDownloads } from "../lib/downloadState";
 import { setOverlay } from "../app";
 import { fmtBytes } from "../lib/format";
 import Icon from "./Icon.vue";
 
-const list = ref<Download[]>([]);
+const list = computed(() => dl.list);
 const open = ref(false);
 watch(open, (v) => setOverlay("downloads", v));
-
-const seen = new Set<number>();
-let primed = false;
-async function refresh() {
-  list.value = await downloads().catch(() => list.value);
-  for (const d of list.value) {
-    if (primed && !seen.has(d.id) && d.status === "running") open.value = true;
-    seen.add(d.id);
-  }
-  primed = true;
-}
+// the corner toasts (Toasts.vue) announce new downloads; this popup only opens when the player clicks it
+const refresh = refreshDownloads;
 onProgress(() => void refresh());
 
 const newest = computed(() => [...list.value].reverse());
@@ -28,8 +20,6 @@ const frac = computed(() => {
   const t = running.value.reduce((a, d) => a + d.total, 0);
   return t > 0 ? Math.min(1, running.value.reduce((a, d) => a + d.done, 0) / t) : 0;
 });
-const pct = (d: Download) => (d.status === "done" ? 100 : d.total > 0 ? Math.min(100, (d.done / d.total) * 100) : 0);
-const failed = (d: Download) => (typeof d.status === "object" ? d.status.failed : "");
 const state = (d: Download) =>
   d.status === "done" ? "Done" : failed(d) ? `Failed: ${failed(d)}` : d.count ? `${d.done} / ${d.total} files` : `${fmtBytes(d.done)} / ${fmtBytes(d.total)}`;
 async function clear() {

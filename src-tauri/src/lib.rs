@@ -470,9 +470,9 @@ fn curseforge_available() -> bool {
 
 /// Installs (or updates, when `update` is an instance id) a modpack version picked from Modrinth / CurseForge.
 #[tauri::command(async)]
-fn install_modpack(app: AppHandle, state: State<'_, AppState>, project: String, version: String, url: String, filename: String, update: Option<String>) {
+fn install_modpack(app: AppHandle, state: State<'_, AppState>, project: String, version: String, url: String, filename: String, update: Option<String>, icon: Option<String>) {
     let upd = update.and_then(|id| store::load().into_iter().find(|i| i.id == id));
-    modpack::start(modpack::Source::Url { url, filename, project, version }, upd, modpack_env(&app, state.inner()));
+    modpack::start(modpack::Source::Url { url, filename, project, version, icon: icon.unwrap_or_default() }, upd, modpack_env(&app, state.inner()));
 }
 
 /// Imports a local .mrpack / CurseForge .zip.

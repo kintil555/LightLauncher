@@ -27,7 +27,7 @@ const note = ref("");
 const target = ref(""); // instance id, "" = any
 const cf = ref(true);
 const pick = ref<Hit | null>(null);
-const packPick = ref<string | null>(null);
+const packPick = ref<{ id: string; icon: string } | null>(null);
 // "Browse content" on an instance page opens Discover for that instance and content type
 if (route.query.inst) target.value = String(route.query.inst);
 if (route.query.type) ptype.value = String(route.query.type);
@@ -85,7 +85,7 @@ async function install(h: Hit) {
   error.value = "";
   note.value = "";
   if (ptype.value === "modpack") {
-    packPick.value = h.id;
+    packPick.value = { id: h.id, icon: h.icon };
   } else if (target.value) {
     try {
       await installContent(target.value, h.id, h.title, h.ptype || ptype.value);
@@ -147,7 +147,7 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
       </article>
     </div>
     <InstallPick v-if="pick" :project="pick.id" :title="pick.title" :ptype="pick.ptype || ptype" @close="pick = null" @done="(m: string) => (note = m)" />
-    <PackPick v-if="packPick" :project="packPick" @close="packPick = null" />
+    <PackPick v-if="packPick" :project="packPick.id" :icon="packPick.icon" @close="packPick = null" />
   </div>
 </template>
 

@@ -92,8 +92,10 @@ pub fn updates(inst: &store::Instance, folder_name: &str) -> Result<Vec<UpdateIt
     }
     let mut out = Vec::new();
     for (h, v) in latest {
-        if v.sha1.as_deref() == Some(h.as_str()) {
-            continue; // already the newest
+        // already the newest: the installed file is this version's primary file, or another file of the very same
+        // version (a secondary file has a different SHA-1, which used to show a bogus "Update available")
+        if v.sha1.as_deref() == Some(h.as_str()) || current.get(&h).is_some_and(|c| c.id == v.id) {
+            continue;
         }
         if let Some(file) = by_hash.get(&h) {
             let name = if v.name.is_empty() { v.number.clone() } else { v.name.clone() };

@@ -112,8 +112,8 @@ export interface ProjVersion {
   [k: string]: unknown;
 }
 export const curseforgeAvailable = () => invoke<boolean>("curseforge_available");
-export const installModpack = (project: string, version: string, url: string, filename: string, update: string | null) =>
-  invoke<void>("install_modpack", { project, version, url, filename, update });
+export const installModpack = (project: string, version: string, url: string, filename: string, update: string | null, icon: string | null = null) =>
+  invoke<void>("install_modpack", { project, version, url, filename, update, icon });
 export const importModpack = (path: string) => invoke<void>("import_modpack", { path });
 export const projectVersionsAll = (project: string) => invoke<ProjVersion[]>("project_versions", { project, mc: null, loaders: [] });
 export const versionLabel = (v: ProjVersion) => {

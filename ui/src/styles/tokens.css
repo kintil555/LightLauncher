@@ -73,7 +73,17 @@ html.glass .glassy { backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop
 .hbtn:disabled { opacity: .35; cursor: default; }
 .hbtn.busy { color: var(--accent); }
 h2 { font-size: 26px; font-weight: 600; margin: 0; }
-input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
+input[type="range"] { accent-color: var(--accent); }
+/* checkbox: rounded glass box, accent fill with a drawn tick (or dash when indeterminate), soft focus ring */
+input[type="checkbox"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 18px; height: 18px; margin: 0; cursor: pointer; border-radius: 6px; border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); background: color-mix(in srgb, var(--card) 70%, transparent); transition: background .14s, border-color .14s, box-shadow .14s, transform .14s; }
+input[type="checkbox"]::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 9px; border: solid var(--on-accent); border-width: 0 2.2px 2.2px 0; border-radius: 1px; transform: translate(-50%, -62%) rotate(45deg) scale(0); transition: transform .16s cubic-bezier(.2, 1.4, .4, 1); }
+input[type="checkbox"]:hover:not(:disabled) { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+input[type="checkbox"]:active:not(:disabled) { transform: scale(.88); }
+input[type="checkbox"]:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); }
+input[type="checkbox"]:checked, input[type="checkbox"]:indeterminate { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 82%, #000), color-mix(in srgb, var(--accent) 62%, #fff)); border-color: transparent; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+input[type="checkbox"]:checked::after { transform: translate(-50%, -62%) rotate(45deg) scale(1); }
+input[type="checkbox"]:indeterminate::after { width: 9px; height: 0; border-width: 0 0 2.2px 0; transform: translate(-50%, -50%) scale(1); }
+input[type="checkbox"]:disabled { opacity: .4; cursor: default; }
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--card-hover); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

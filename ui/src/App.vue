@@ -5,6 +5,8 @@ import { useRoute, useRouter } from "vue-router";
 import { mapHide, play, stop, onProgress } from "./api";
 import { app, dockInstance, loadSettings, refreshApp, setDockInstance, setOverlay } from "./app";
 import Icon from "./components/Icon.vue";
+import InstanceIcon from "./components/InstanceIcon.vue";
+import Toasts from "./components/Toasts.vue";
 import AccountModal from "./components/AccountModal.vue";
 import MiniHead from "./components/MiniHead.vue";
 import Downloads from "./components/Downloads.vue";
@@ -161,7 +163,8 @@ async function toggle() {
       <span v-if="isBar" class="lbl">Instance:</span>
       <div class="sel" @click="menu = !menu">
         <i class="fx" />
-        <img :src="loaderIcon(sel?.loader ?? 'vanilla')" :width="isBar ? 28 : 30" :height="isBar ? 28 : 30" alt="" />
+        <InstanceIcon v-if="sel" :inst="sel" :size="isBar ? 28 : 30" />
+        <img v-else :src="loaderIcon('vanilla')" :width="isBar ? 28 : 30" :height="isBar ? 28 : 30" alt="" />
         <div class="grow info">
           <div class="s muted">{{ sel ? sub(sel) : "INSTANCE" }}</div>
           <div class="t">{{ sel ? ellipsize(sel.name, 20) : "No instance" }}</div>
@@ -170,7 +173,7 @@ async function toggle() {
         <div v-if="menu" class="menu" @click.stop>
           <div v-if="!app.instances.length" class="muted">No instances yet</div>
           <div v-for="i in app.instances" :key="i.id" class="opt" :class="{ on: sel?.id === i.id }" @click="setDockInstance(i.id); menu = false">
-            <img :src="loaderIcon(i.loader)" width="26" height="26" alt="" />
+            <InstanceIcon :inst="i" :size="26" />
             <div><div>{{ ellipsize(i.name, 20) }}</div><div class="muted s">{{ sub(i) }}</div></div>
           </div>
         </div>
@@ -188,6 +191,7 @@ async function toggle() {
     </nav>
 
     <UpdateBanner />
+    <Toasts />
     <AccountModal v-if="app.accountOpen" @close="app.accountOpen = false" />
     <SettingsModal v-if="app.settingsOpen" @close="app.settingsOpen = false" />
     <NewInstance v-if="app.newOpen" @close="app.newOpen = false" />

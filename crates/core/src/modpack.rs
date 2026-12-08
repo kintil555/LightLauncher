@@ -27,7 +27,7 @@ pub struct Env {
 
 pub enum Source {
     File(PathBuf),
-    Url { url: String, filename: String, project: String, version: String },
+    Url { url: String, filename: String, project: String, version: String, icon: String },
 }
 
 struct PackFile {
@@ -208,6 +208,24 @@ fn extract_overrides(zip_path: &Path, prefixes: &[String], dir: &Path) -> Result
     Ok(())
 }
 
+/// Hosts a modpack icon may come from (Modrinth CDN, CurseForge media).
+const ICON_HOSTS: [&str; 2] = ["cdn.modrinth.com", "media.forgecdn.net"];
+
+/// Downloads the modpack's icon and stores it as the instance's custom icon.
+fn apply_pack_icon(id: &str, url: &str) -> Result<(), String> {
+    let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?']).next()).unwrap_or("");
+    if !ICON_HOSTS.contains(&host) {
+        return Err(format!("icon host not allowed: {host}"));
+    }
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let ext = path.rsplit('.').next().map(str::to_ascii_lowercase).filter(|e| ["png", "jpg", "jpeg", "webp", "gif"].contains(&e.as_str())).unwrap_or_else(|| "png".into());
+    let tmp = store::root().join("modpacks").join(format!("icon-{id}.{ext}"));
+    let _ = std::fs::remove_file(&tmp);
+    let r = launch::fetch(url, &tmp).and_then(|()| store::set_custom_icon(id, &tmp));
+    let _ = std::fs::remove_file(&tmp);
+    r
+}
+
 /// Installs (or updates, when `update` is set) a modpack as an instance, in a background thread.
 pub fn start(src: Source, update: Option<store::Instance>, env: Env) {
     let label = match &src {
@@ -224,16 +242,16 @@ pub fn start(src: Source, update: Option<store::Instance>, env: Env) {
 }
 
 fn execute(src: Source, update: Option<store::Instance>, env: &Env, dl: u64) -> Result<(), String> {
-    let (path, project, version) = match src {
-        Source::File(p) => (p, String::new(), String::new()),
-        Source::Url { url, filename, project, version } => {
+    let (path, project, version, icon) = match src {
+        Source::File(p) => (p, String::new(), String::new(), String::new()),
+        Source::Url { url, filename, project, version, icon } => {
             if !files::host_ok(&url) {
                 return Err(format!("download host not allowed: {url}"));
             }
             let name = Path::new(&filename).file_name().and_then(|n| n.to_str()).ok_or("bad file name")?.to_string();
             let dest = store::root().join("modpacks").join(format!("{version}-{name}"));
             launch::fetch(&url, &dest)?;
-            (dest, project, version)
+            (dest, project, version, icon)
         }
     };
     let pack = {
@@ -258,6 +276,7 @@ fn execute(src: Source, update: Option<store::Instance>, env: &Env, dl: u64) -> 
         None => Err("could not load the Minecraft version manifest".to_string()),
     }?;
 
+    let fresh = update.is_none();
     let mut inst = update.unwrap_or_else(|| store::Instance {
         id: store::new_id(&pack.name),
         name: pack.name.clone(),
@@ -282,6 +301,13 @@ fn execute(src: Source, update: Option<store::Instance>, env: &Env, dl: u64) -> 
     let id = inst.id.clone();
     let dir = store::instance_dir(&id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // a new instance made from a modpack wears that modpack's icon (an update keeps whatever the player chose)
+    if fresh && !icon.is_empty() {
+        match apply_pack_icon(&id, &icon) {
+            Ok(()) => inst.icon = "custom".into(),
+            Err(e) => push_log(env, &id, format!("Could not use the modpack icon: {e}")),
+        }
+    }
     env.running.lock().unwrap().insert(id.clone(), None); // busy: blocks Play
     env.pending.lock().unwrap().push(inst.clone());
     env.ctx.request_repaint();
