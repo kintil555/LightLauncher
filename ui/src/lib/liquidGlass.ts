@@ -7,8 +7,8 @@
 // is displaced by a slightly different amount (chromatic aberration at the rim). The specular rim is pure CSS and its
 // bright arc follows the cursor (--lg-a).
 
-const THICK = ".veil > .modal, .veil > .win, .pop, .notice"; // refract + rim + tint
-const FLOAT = ".floating .dbtn, .floating .sel"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
+const THICK = ".veil > .modal, .veil > .win, .pop, .notice, .menu"; // refract + rim + tint
+const FLOAT = ".floating .dbtn"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
 const BAR = "header.top, .dock.wide"; // full-bleed bars: sheen + hairlines only, nothing to refract at the window edge
 const SEL = `${THICK}, ${FLOAT}, ${BAR}`;
 

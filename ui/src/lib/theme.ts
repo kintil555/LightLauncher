@@ -26,7 +26,7 @@ export function applyTheme(s: Settings) {
 }
 
 // Native glass behind the transparent window: macOS → Liquid Glass (tauri-plugin-liquid-glass, macOS 26, vibrancy
-// fallback); Windows → Mica / Acrylic (window-vibrancy). When it is on, the CSS wallpaper is dropped so it shows.
+// fallback); Windows → CSS wallpaper (see below).
 const UA = navigator.platform || navigator.userAgent;
 const IS_MAC = /Mac/i.test(UA);
 const IS_WIN = /Win/i.test(UA);
@@ -40,7 +40,9 @@ async function applyNativeGlass(on: boolean) {
       await setLiquidGlassEffect(on ? { cornerRadius: 12, tintColor: "#10122440" } : { enabled: false });
       shown = on;
     } else {
-      shown = await invoke<boolean>("set_win_glass", { on });
+      // Windows: no Mica / Acrylic. Liquid glass refracts what is BEHIND the panels inside the page, so the page must
+      // paint its own wallpaper; a native material would leave nothing to bend. This also clears an earlier Mica.
+      await invoke<boolean>("set_win_glass", { on: false });
     }
   } catch {
     nativeOn = null;
