@@ -901,16 +901,13 @@ fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Resu
     }
 }
 
-/// Hides the map and hands input focus back to the main webview.
+/// Hides the map (never touches focus: forcing it caused a focus ping-pong and flicker).
 #[tauri::command]
 fn map_hide(app: AppHandle) {
     if let Some(wv) = app.get_webview("map") {
         let _ = wv.set_position(tauri::PhysicalPosition::new(-10000, -10000));
         let _ = wv.hide();
         set_webview_visible(&wv, false);
-    }
-    if let Some(main) = app.get_webview("main") {
-        let _ = main.set_focus();
     }
 }
 
@@ -953,16 +950,6 @@ pub fn run() {
             mig: Arc::new(Mutex::new(appdata::Mig::default())),
             loader_games: Mutex::new(HashMap::new()),
             project_cache: Mutex::new(HashMap::new()),
-        })
-        // After alt-tab / returning from another app (e.g. the running game) WebView2 can leave the window without
-        // keyboard+mouse focus, so nothing is clickable. Hand focus back to the main webview whenever the window
-        // is activated (the seed-map child webview must not keep it).
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Focused(true) = event {
-                if let Some(wv) = window.app_handle().get_webview("main") {
-                    let _ = wv.set_focus();
-                }
-            }
         })
         .setup(|app| {
             config::ensure_file();
