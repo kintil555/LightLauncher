@@ -73,3 +73,15 @@ h2 { font-size: 26px; font-weight: 600; margin: 0; }
 input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--card-hover); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Windows 10 Reveal (lib/reveal.ts): hover glow follows the cursor, nearby borders light up */
+.rv { --rv: color-mix(in srgb, var(--text) 38%, transparent); --rvfill: color-mix(in srgb, var(--text) 9%, transparent); }
+.rv::before, .rv::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .25s; }
+.rv::before { background: radial-gradient(circle 90px at var(--rx) var(--ry), var(--rvfill), transparent 100%); }
+.rv::after {
+  padding: 1px; background: radial-gradient(circle 110px at var(--rx) var(--ry), var(--rv), transparent 75%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+.rv:hover::before, .rv.rv-on::after { opacity: 1; transition-duration: .12s; }
+@media (prefers-reduced-motion: reduce) { .rv::before, .rv::after { transition: none; } }
