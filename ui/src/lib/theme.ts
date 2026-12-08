@@ -1,4 +1,5 @@
 // Look preferences (accent, frosted glass, dock layout), ported from src/theme.rs of the egui app.
+import { setLiquidGlassEffect } from "tauri-plugin-liquid-glass-api";
 import type { Settings } from "../api";
 
 export const DEFAULT_ACCENT: [number, number, number] = [27, 217, 106];
@@ -20,6 +21,23 @@ export function applyTheme(s: Settings) {
   root.style.setProperty("--on-accent", lum > 120 ? `rgb(${mixBlack(a, 0.9).join(" ")})` : "#fff");
   root.classList.toggle("glass", s.glass);
   root.dataset.dock = String(s.dock);
+  void applyNativeGlass(s.glass);
+}
+
+// macOS only (tauri-plugin-liquid-glass): the transparent window gets real Liquid Glass (macOS 26) or vibrancy
+// behind the web content; the CSS wallpaper is dropped so it shows. Other platforms keep the CSS frosted glass.
+const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+let nativeOn: boolean | null = null;
+async function applyNativeGlass(on: boolean) {
+  if (!IS_MAC || nativeOn === on) return;
+  nativeOn = on;
+  try {
+    await setLiquidGlassEffect(on ? { cornerRadius: 12, tintColor: "#10122440" } : { enabled: false });
+    document.documentElement.classList.toggle("native-glass", on);
+  } catch {
+    nativeOn = null;
+    document.documentElement.classList.remove("native-glass");
+  }
 }
 
 export const rgbToHex = (c: [number, number, number]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");

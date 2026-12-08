@@ -24,7 +24,8 @@
     ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; frame-src https://wkd.gg https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://player.twitch.tv"
-    }
+    },
+    "macOSPrivateApi": true
   },
   "bundle": {
     "active": false,

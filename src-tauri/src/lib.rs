@@ -1086,6 +1086,8 @@ fn save_settings(s: settings::Settings) {
 
 pub fn run() {
     tauri::Builder::default()
+        // macOS 26 Liquid Glass (NSGlassEffectView, vibrancy fallback); no-op elsewhere
+        .plugin(tauri_plugin_liquid_glass::init())
         .manage(AppState {
             downloads: Arc::new(Mutex::new(Vec::new())),
             logs: Arc::new(Mutex::new(HashMap::new())),

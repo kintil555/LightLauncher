@@ -33,7 +33,15 @@ function draw() {
         if (!g) continue;
         g.clearRect(0, 0, 8, 8);
         g.imageSmoothingEnabled = false;
+        // Minecraft maps the bottom face with v=8 against the front (ModelBox quad 3); rotateX(-90deg) puts
+        // canvas v=8 at the back, so that face is drawn mirrored vertically.
+        g.save();
+        if (f.key === "bottom") {
+          g.translate(0, 8);
+          g.scale(1, -1);
+        }
         g.drawImage(img, f.uv[0] + layer * 32, f.uv[1], 8, 8, 0, 0, 8, 8);
+        g.restore();
       }
     }
   };
@@ -93,6 +101,8 @@ watch(() => props.src, draw, { flush: "post" });
 .layer { position: absolute; inset: 0; transform-style: preserve-3d; --w: var(--s); --h: calc(var(--s) / 2); }
 .layer.hat { --w: calc(var(--s) * 1.125); --h: calc(var(--s) * 0.5625); }
 .face { position: absolute; width: var(--w); height: var(--w); left: calc((var(--s) - var(--w)) / 2); top: calc((var(--s) - var(--w)) / 2); image-rendering: pixelated; backface-visibility: hidden; filter: brightness(var(--light)); transition: filter .15s; }
+/* the hat layer is two-sided in Minecraft (inside of hoods/brims shows through the gaps) */
+.layer.hat .face { backface-visibility: visible; }
 .hero:hover .face { filter: brightness(calc(var(--light) * .3)); }
 .empty { width: 72%; height: 72%; display: grid; place-items: center; border-radius: 22px; background: var(--card); color: var(--muted); }
 .tee { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: #fff; opacity: 0; transform: translateZ(var(--s)); transition: opacity .15s; }

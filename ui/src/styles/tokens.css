@@ -54,6 +54,9 @@ html.glass .btn:not(.accent):not(.danger) { background: rgba(255, 255, 255, .08)
    video iframe, a compositing layer there makes WebView2 flash black while scrolling. */
 html.glass { --bg: rgb(16 18 36); --panel: rgba(255, 255, 255, .07); --card: rgba(255, 255, 255, .08); --card-hover: rgba(255, 255, 255, .17); --modal: rgba(16, 18, 30, .82); --popup: rgba(16, 18, 30, .96); }
 html.glass body { background: linear-gradient(rgba(10, 12, 24, .35), rgba(10, 12, 24, .35)), url("/glass_bg.jpg") center / cover fixed, var(--bg); }
+/* macOS native Liquid Glass sits behind the page: let it through */
+html.native-glass, html.native-glass body { background: transparent; }
+html.native-glass { --bg: transparent; }
 html.glass .glassy { backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4); }
 .tabs-row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .chip { background: var(--card); border: 1px solid transparent; border-radius: 999px; padding: 5px 14px; }
