@@ -2,7 +2,7 @@
 import Icon from "../components/Icon.vue";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { openUrl, projectInfo, type ProjectInfo } from "../api";
+import { openUrl, projectInfo, projectVersionRows, type ProjectInfo, type VersionRow } from "../api";
 import Description from "../components/Description.vue";
 import InstallPick from "../components/InstallPick.vue";
 import PackPick from "../components/PackPick.vue";
@@ -11,6 +11,7 @@ import { fmtNum, loaderLabel } from "../lib/format";
 const route = useRoute();
 const router = useRouter();
 const id = computed(() => String(route.params.id));
+const local = computed(() => id.value.startsWith("local:"));
 const title = computed(() => String(route.query.title ?? ""));
 const info = ref<ProjectInfo | null>(null);
 const error = ref("");
@@ -19,23 +20,42 @@ const note = ref("");
 const pick = ref(false);
 const packPick = ref(false);
 
+// Versions are a separate, lazy request (the full list is huge for popular mods); a stale answer for a
+// project the user already left is dropped.
+const rows = ref<VersionRow[] | null>(null);
+const rowsErr = ref("");
+let seq = 0;
 watch(id, async () => {
+  const my = ++seq;
   info.value = null;
+  rows.value = null;
+  rowsErr.value = "";
   error.value = "";
   tab.value = "desc";
+  if (local.value) return;
   try {
-    info.value = await projectInfo(id.value);
+    const i = await projectInfo(id.value);
+    if (my === seq) info.value = i;
   } catch (e) {
-    error.value = String(e);
+    if (my === seq) error.value = String(e);
   }
 }, { immediate: true });
+watch(tab, async (t) => {
+  if (t !== "versions" || rows.value) return;
+  const my = seq;
+  try {
+    const r = await projectVersionRows(id.value);
+    if (my === seq) rows.value = r;
+  } catch (e) {
+    if (my === seq) rowsErr.value = String(e);
+  }
+});
 const desc = computed(() => String(route.query.desc ?? ""));
 const author = computed(() => String(route.query.author ?? ""));
 const downloads = computed(() => Number(route.query.downloads ?? 0));
 const icon = computed(() => String(route.query.icon ?? ""));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const members = computed(() => (info.value?.members as [string, string][] | undefined) ?? []);
-const local = computed(() => id.value.startsWith("local:"));
 const source = computed(() => (id.value.startsWith("cf:") ? "CurseForge" : "Modrinth"));
 const mcText = (v: string[]) => [...v].reverse().slice(0, 4).join(", ") + (v.length > 4 ? ` +${v.length - 4}` : "");
 const ptype = computed(() => String(route.query.ptype ?? "mod"));
@@ -56,13 +76,17 @@ const ptype = computed(() => String(route.query.ptype ?? "mod"));
       <button v-if="!local" class="btn accent install" @click="ptype === 'modpack' ? (packPick = true) : (pick = true)"><Icon n="download" :size="16" />Install</button>
     </div>
     <p v-if="error" class="err">{{ error }}</p>
-    <p v-else-if="!info" class="muted">Loading description…</p>
+    <div v-else-if="!info && !local" class="layout">
+      <div class="card sk"><i style="width: 60%" /><i /><i /><i style="width: 80%" /><i class="img" /><i /><i style="width: 45%" /></div>
+      <aside class="card sk"><i style="width: 50%" /><i /><i style="width: 70%" /></aside>
+    </div>
+    <p v-else-if="!info" class="muted">This file is not on Modrinth.</p>
     <div v-else class="layout">
       <div>
         <div class="tabs-row">
           <button class="chip" :class="{ on: tab === 'desc' }" @click="tab = 'desc'">Description</button>
           <button v-if="info.gallery.length" class="chip" :class="{ on: tab === 'gallery' }" @click="tab = 'gallery'">Gallery ({{ info.gallery.length }})</button>
-          <button v-if="info.versions.length" class="chip" :class="{ on: tab === 'versions' }" @click="tab = 'versions'">Versions ({{ info.versions.length }})</button>
+          <button class="chip" :class="{ on: tab === 'versions' }" @click="tab = 'versions'">Versions<template v-if="rows"> ({{ rows.length }})</template></button>
         </div>
         <p v-if="note" class="ok">{{ note }}</p>
         <div v-if="tab === 'desc'" class="card"><Description v-if="info.body.trim()" :source="info.body" /><span v-else class="muted">No description.</span></div>
@@ -70,10 +94,13 @@ const ptype = computed(() => String(route.query.ptype ?? "mod"));
           <figure v-for="g in info.gallery" :key="g.url" class="card"><img :src="g.url" loading="lazy" alt="" /><figcaption v-if="g.title">{{ g.title }}</figcaption><div v-if="g.desc" class="muted s">{{ g.desc }}</div></figure>
         </div>
         <div v-else class="stack">
-          <div v-for="(v, i) in info.versions" :key="i" class="card">
+          <p v-if="rowsErr" class="err">{{ rowsErr }}</p>
+          <p v-else-if="!rows" class="muted row"><i class="spin" />Loading versions…</p>
+          <p v-else-if="!rows.length" class="muted">No versions.</p>
+          <div v-for="(v, i) in rows ?? []" :key="i" class="card">
             <div class="row"><span class="grow">{{ v.name || v.number }}</span><span class="s" :class="'vt-' + v.vtype">{{ cap(v.vtype) }}</span></div>
             <div class="muted s">{{ v.number }}  •  {{ v.loaders.map(loaderLabel).join(", ") }}  •  {{ mcText(v.game_versions) }}</div>
-            <div class="muted s">{{ fmtNum(v.downloads) }} downloads  •  {{ v.date }}</div>
+            <div v-if="v.date" class="muted s">{{ fmtNum(v.downloads) }} downloads  •  {{ v.date }}</div>
           </div>
         </div>
       </div>
@@ -129,6 +156,10 @@ h2 { margin: 0 0 4px; }
 .tags { display: flex; flex-wrap: wrap; gap: 5px; }
 .tag { background: var(--card-hover); border-radius: 999px; padding: 2px 9px; font-size: 12px; }
 .kv { font-size: 12.5px; }
+.sk { display: grid; gap: 10px; }
+.sk i { display: block; height: 12px; width: 100%; border-radius: 6px; background: linear-gradient(90deg, var(--card-hover), color-mix(in srgb, var(--card-hover) 55%, var(--card)), var(--card-hover)); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; }
+.sk i.img { height: 160px; }
+@keyframes shimmer { to { background-position: -200% 0; } }
 .r { text-align: right; }
 @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
 </style>

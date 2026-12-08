@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
-import { deleteInstance, duplicateInstance, instanceInfo, openInstanceFolder, openPath, pickFile, testJava, updateInstance, type InstInfo, type Instance } from "../api";
-import { loaderLabel } from "../lib/format";
+import { computed, onMounted, reactive, ref } from "vue";
+import { deleteInstance, duplicateInstance, instanceInfo, openInstanceFolder, openPath, pickFile, reinstallInstance, testJava, updateInstance, type InstInfo, type Instance } from "../api";
+import { refreshApp } from "../app";
+import { loaderIcon, loaderLabel } from "../lib/format";
+import { useLoaderPick } from "../lib/loaderPick";
 import Icon from "./Icon.vue";
+import LoaderPicker from "./LoaderPicker.vue";
 import Modal from "./Modal.vue";
 
 const props = defineProps<{ inst: Instance; running: boolean }>();
 const emit = defineEmits<{ close: []; duplicated: [id: string]; deleted: [] }>();
 
-const TABS = ["General", "Installation", "Window", "Java and memory", "Launch hooks"];
+// Modrinth App layout: sidebar of sections, content on the right.
+const TABS: [string, string][] = [["General", "info"], ["Installation", "wrench"], ["Window", "window"], ["Java and memory", "coffee"], ["Launch hooks", "code"]];
 const tab = ref(0);
 const f = reactive<Instance>({ ...props.inst });
 const armed = ref(false);
@@ -16,6 +20,23 @@ const msg = ref("");
 const err = ref("");
 const info = ref<InstInfo | null>(null);
 onMounted(async () => (info.value = await instanceInfo(props.inst.id).catch(() => null)));
+
+// ---- Installation: change Minecraft / loader version, or repair ----
+const pick = useLoaderPick({ version: props.inst.version, loader: props.inst.loader, loaderVersion: props.inst.loader_version });
+onMounted(() => void pick.load());
+const changed = computed(() => pick.version.value !== f.version || pick.loader.value !== f.loader || (pick.loader.value !== "vanilla" && pick.loaderVer.value !== f.loader_version));
+const installing = ref(false);
+async function install(change: boolean) {
+  installing.value = true;
+  msg.value = "";
+  await run(async () => {
+    const out = await reinstallInstance(f.id, change ? { version: pick.version.value, kind: pick.entry.value?.kind ?? f.kind, loader: pick.loader.value, loaderVersion: pick.loaderVer.value } : undefined);
+    Object.assign(f, out);
+    await refreshApp();
+    msg.value = change ? "Installing the new version… (see downloads)" : "Repairing: missing files are downloaded again… (see downloads)";
+  });
+  installing.value = false;
+}
 const openMods = () => info.value && openPath(`${info.value.dir}${info.value.dir.includes("\\") ? "\\" : "/"}mods`);
 const kindLabel = (k: string) => ({ release: "Release", snapshot: "Snapshot", old_beta: "Beta", old_alpha: "Alpha" } as Record<string, string>)[k] ?? k;
 
@@ -66,12 +87,13 @@ async function del() {
 </script>
 
 <template>
-  <Modal title="Instance settings" :width="560" @close="emit('close')">
-    <div class="tabs-row">
-      <button v-for="(t, i) in TABS" :key="t" class="chip" :class="{ on: tab === i }" @click="tab = i">{{ t }}</button>
-    </div>
-    <p v-if="err" class="err">{{ err }}</p>
+  <Modal :title="`${f.name} · Settings`" :width="780" @close="emit('close')">
+    <div class="split">
+    <nav class="side">
+      <button v-for="(t, i) in TABS" :key="t[0]" class="sbtn" :class="{ on: tab === i }" @click="tab = i; msg = ''"><Icon :n="t[1]" :size="17" />{{ t[0] }}</button>
+    </nav>
     <div class="body">
+      <p v-if="err" class="err">{{ err }}</p>
       <template v-if="tab === 0">
         <h4>Name</h4>
         <input v-model="f.name" class="inp" @blur="save" />
@@ -88,12 +110,34 @@ async function del() {
       </template>
 
       <template v-else-if="tab === 1">
-        <h4>Platform</h4><div>{{ loaderLabel(f.loader) }}</div>
-        <h4>Game version</h4><div>{{ kindLabel(f.kind) }} {{ f.version }}</div>
-        <template v-if="f.loader !== 'vanilla'"><h4>Loader version</h4><div>{{ f.loader_version }}  •  {{ info?.loader_installed ? "installed" : "not installed" }}</div></template>
-        <template v-if="f.modpack_id"><h4>Modpack</h4><div>{{ f.modpack_id }} • version {{ f.modpack_version }}</div><p class="hint">Update it from the instance page.</p></template>
-        <p class="hint">The game version and loader are fixed when an instance is created. Create a new instance to change them.</p>
-        <button class="btn" @click="openMods">Open mods folder</button>
+        <h4>Currently installed</h4>
+        <div class="card row cur">
+          <img :src="loaderIcon(f.loader)" width="36" height="36" alt="" />
+          <div class="grow">
+            <div>{{ loaderLabel(f.loader) }} {{ f.loader !== "vanilla" ? f.loader_version : "" }}</div>
+            <div class="hint">Minecraft {{ f.version }}<template v-if="f.loader !== 'vanilla'">  •  {{ info?.loader_installed ? "loader installed" : "loader not installed" }}</template>  •  {{ info?.jar_ready ? "game files ready" : "game files missing" }}</div>
+          </div>
+        </div>
+        <template v-if="f.modpack_id">
+          <h4>Modpack</h4><div>{{ f.modpack_id }} • version {{ f.modpack_version }}</div>
+          <p class="hint">This instance is linked to a modpack: its platform and versions come from the pack. Update it from the instance page.</p>
+        </template>
+        <template v-else>
+          <h4>Change version</h4>
+          <p class="hint">Mods made for another loader or Minecraft version may stop working after a change.</p>
+          <LoaderPicker :pick="pick" :disabled="running || installing" />
+          <p v-if="pick.error.value" class="err">{{ pick.error.value }}</p>
+          <div class="row">
+            <button class="btn accent" :disabled="!changed || !pick.valid.value || running || installing" @click="install(true)"><Icon n="download" :size="16" />Install</button>
+            <button class="btn" :disabled="!changed" @click="pick.version.value = f.version; pick.loader.value = f.loader">Reset</button>
+          </div>
+        </template>
+        <h4>Repair instance</h4>
+        <p class="hint">Downloads missing or broken game files, libraries, assets and the loader again. Mods and worlds are kept.</p>
+        <button class="btn" :disabled="running || installing" @click="install(false)"><Icon n="refresh" :size="16" />Repair</button>
+        <p v-if="msg" class="ok hint">{{ msg }}</p>
+        <p v-if="running" class="hint">Stop the instance to change or repair it.</p>
+        <button class="btn" @click="openMods"><Icon n="folder" :size="16" />Open mods folder</button>
       </template>
 
       <template v-else-if="tab === 2">
@@ -135,11 +179,19 @@ async function del() {
         <p class="hint">Hooks run in the instance folder with INST_ID, INST_NAME, INST_DIR and INST_MC_VER set.</p>
       </template>
     </div>
+    </div>
   </Modal>
 </template>
 
 <style scoped>
-.body { display: grid; gap: 8px; align-content: start; height: 380px; overflow: auto; padding-right: 6px; }
+.split { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; }
+.side { display: grid; gap: 4px; align-content: start; padding-right: 12px; border-right: 1px solid var(--card-hover); }
+.sbtn { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--muted); text-align: left; transition: background .12s, color .12s; }
+.sbtn:hover { background: var(--card-hover); color: var(--text); }
+.sbtn.on { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text); font-weight: 600; }
+.cur { gap: 12px; padding: 12px; }
+.cur img { object-fit: contain; }
+.body { display: grid; gap: 8px; align-content: start; height: 460px; overflow: auto; padding-right: 6px; }
 h4 { margin: 8px 0 0; font-size: 15px; }
 .hint { margin: 0; font-size: 12.5px; color: var(--muted); }
 .num { width: 96px; }

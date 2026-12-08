@@ -2,7 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { play, stop, onProgress } from "./api";
+import { mapHide, play, stop, onProgress } from "./api";
 import { app, dockInstance, loadSettings, refreshApp, setDockInstance, setOverlay } from "./app";
 import Icon from "./components/Icon.vue";
 import AccountModal from "./components/AccountModal.vue";
@@ -17,6 +17,8 @@ import { labelOf, setupNav, trail } from "./nav";
 const route = useRoute();
 const router = useRouter();
 const nav = setupNav(router);
+// safety net: the seed map's native webview never outlives its page
+router.afterEach((to) => { if (to.name !== "seedmap") void mapHide().catch(() => undefined); });
 const win = getCurrentWindow();
 const menu = ref(false);
 const maximized = ref(false);

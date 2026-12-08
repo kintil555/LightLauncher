@@ -68,3 +68,23 @@ pub fn info(project: &str) -> Result<modrinth::Info, String> {
         modrinth::project(project)
     }
 }
+
+/// Version overview for the project page (Modrinth without changelogs; CurseForge files mapped onto the same rows).
+pub fn version_rows(project: &str) -> Result<Vec<modrinth::VersionRow>, String> {
+    if is_cf(project) {
+        Ok(curseforge::versions(project, None, &[])?
+            .into_iter()
+            .map(|v| modrinth::VersionRow {
+                name: v.name,
+                number: v.number,
+                vtype: v.vtype,
+                game_versions: v.game_versions,
+                loaders: v.loaders,
+                downloads: 0,
+                date: String::new(),
+            })
+            .collect())
+    } else {
+        modrinth::version_rows(project)
+    }
+}

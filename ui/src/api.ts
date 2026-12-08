@@ -174,3 +174,11 @@ export const pickFiles = (name: string, exts: string[]) => invoke<string[]>("pic
 export const resolveInstalled = (id: string, folder: string, name: string) => invoke<{ project: string | null; title: string; desc: string; author: string; downloads: number; icon: string }>("resolve_installed", { id, folder, name });
 
 export const loginCancel = () => invoke<void>("login_cancel");
+
+/** loader id -> Minecraft versions it supports (loaders whose metadata could not be fetched are missing) */
+export const loaderSupport = () => invoke<Record<string, string[]>>("loader_support");
+
+export interface VersionRow { name: string; number: string; vtype: string; game_versions: string[]; loaders: string[]; downloads: number; date: string }
+export const projectVersionRows = (id: string) => invoke<VersionRow[]>("project_version_rows", { id });
+export const reinstallInstance = (id: string, change?: { version: string; kind: string; loader: string; loaderVersion: string }) =>
+  invoke<Instance>("reinstall_instance", { id, version: change?.version ?? null, kind: change?.kind ?? null, loader: change?.loader ?? null, loaderVersion: change?.loaderVersion ?? null });

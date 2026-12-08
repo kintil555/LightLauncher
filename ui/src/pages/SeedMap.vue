@@ -19,6 +19,9 @@ const worldSel = ref(-1);
 const error = ref("");
 let applied: { seed: string; version: string } | null = null;
 let ro: ResizeObserver | undefined;
+// The native webview sits above all HTML: once the page is gone it must never come back,
+// or it swallows every click on the next page (async calls can finish after unmount).
+let alive = true;
 
 const hidden = computed(() => app.accountOpen || app.settingsOpen || app.newOpen || Object.values(app.overlays).some(Boolean));
 
@@ -32,10 +35,11 @@ function url(): string {
 
 async function place() {
   const el = area.value;
-  if (!el || hidden.value) return;
+  if (!alive || !el || hidden.value) return;
   const r = el.getBoundingClientRect();
   try {
     await mapShow(url(), r.left, r.top, r.width, r.height);
+    if (!alive || hidden.value) await mapHide();
   } catch (e) {
     error.value = String(e);
   }
@@ -71,6 +75,7 @@ onMounted(async () => {
   } catch (e) {
     error.value = String(e);
   }
+  if (!alive) return;
   if (area.value) {
     ro = new ResizeObserver(() => void place());
     ro.observe(area.value);
@@ -80,12 +85,14 @@ onMounted(async () => {
     // "Open in Seed Map" from the instance Worlds tab
     pickInst.value = String(route.query.inst);
     await pickInstance();
+    if (!alive) return;
     const wi = worlds.value.findIndex((w) => w.name === route.query.world);
     if (wi >= 0) pickWorld(wi);
   }
   load();
 });
 onUnmounted(() => {
+  alive = false;
   ro?.disconnect();
   window.removeEventListener("resize", place);
   void mapHide();

@@ -95,6 +95,42 @@ pub fn versions(loader: &str, mc: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Minecraft versions a loader supports (one request per loader; the caller caches the result).
+/// `all_mc` is the Mojang manifest, needed to map NeoForge's own version numbers back to Minecraft ones.
+pub fn game_versions(loader: &str, all_mc: &[String]) -> Result<Vec<String>, String> {
+    match loader {
+        "vanilla" => Ok(all_mc.to_vec()),
+        "fabric" | "quilt" => {
+            let base = if loader == "fabric" { "https://meta.fabricmc.net/v2/versions/game" } else { "https://meta.quiltmc.org/v3/versions/game" };
+            Ok(get_json(base)?
+                .as_array()
+                .ok_or("bad game list")?
+                .iter()
+                .filter_map(|e| e["version"].as_str().map(String::from))
+                .collect())
+        }
+        "forge" => Ok(get_json(FORGE_META)?
+            .as_object()
+            .ok_or("bad forge metadata")?
+            .iter()
+            .filter(|(_, v)| v.as_array().is_some_and(|a| !a.is_empty()))
+            .map(|(k, _)| k.clone())
+            .collect()),
+        "neoforge" => {
+            let neo: Vec<String> = get_json(NEO_META)?["versions"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
+                .unwrap_or_default();
+            Ok(all_mc
+                .iter()
+                .filter(|mc| neo_prefix(mc).is_some_and(|p| neo.iter().any(|v| v.starts_with(&p))))
+                .cloned()
+                .collect())
+        }
+        _ => Err(format!("Unknown loader {loader}")),
+    }
+}
+
 /// Newest stable version, or the newest one when only pre-releases exist.
 pub fn preferred(list: &[String]) -> String {
     list.iter().find(|v| ver_key(v).1).or_else(|| list.first()).cloned().unwrap_or_default()

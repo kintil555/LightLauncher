@@ -127,8 +127,15 @@ pub struct VersionRow {
     pub date: String,
 }
 
+/// Project page data. The project and its members load in parallel; the version list is NOT part of it
+/// (`/project/{id}/version` is megabytes for big mods), the page asks `version_rows` only when it is opened.
 pub fn project(id: &str) -> Result<Info, String> {
-    let v = get(&format!("/project/{id}"), &[])?;
+    let (v, members_raw) = std::thread::scope(|sc| {
+        let m = sc.spawn(|| get(&format!("/project/{id}/members"), &[]));
+        let v = get(&format!("/project/{id}"), &[]);
+        (v, m.join().unwrap_or_else(|_| Err("members request panicked".into())))
+    });
+    let v = v?;
     let mut links: Vec<(String, String)> = Vec::new();
     for (k, l) in [("source_url", "Source"), ("issues_url", "Issues"), ("wiki_url", "Wiki"), ("discord_url", "Discord")] {
         if let Some(u) = v[k].as_str().filter(|u| u.starts_with("http")) {
@@ -172,31 +179,12 @@ pub fn project(id: &str) -> Result<Info, String> {
         .unwrap_or_default();
     gallery_raw.sort_by_key(|(featured, ordering, _)| (!*featured, *ordering));
     let gallery: Vec<GalleryImage> = gallery_raw.into_iter().map(|(_, _, g)| g).collect();
-    let members: Vec<(String, String)> = get(&format!("/project/{id}/members"), &[])
+    let members: Vec<(String, String)> = members_raw
         .ok()
         .and_then(|m| {
             m.as_array().map(|a| {
                 a.iter()
                     .filter_map(|m| Some((m["user"]["username"].as_str()?.to_string(), m["role"].as_str().unwrap_or("").to_string())))
-                    .collect()
-            })
-        })
-        .unwrap_or_default();
-    let versions: Vec<VersionRow> = get(&format!("/project/{id}/version"), &[])
-        .ok()
-        .and_then(|m| {
-            m.as_array().map(|a| {
-                a.iter()
-                    .take(60)
-                    .map(|x| VersionRow {
-                        name: x["name"].as_str().unwrap_or("").to_string(),
-                        number: x["version_number"].as_str().unwrap_or("").to_string(),
-                        vtype: x["version_type"].as_str().unwrap_or("release").to_string(),
-                        game_versions: strings(&x["game_versions"]),
-                        loaders: strings(&x["loaders"]),
-                        downloads: x["downloads"].as_u64().unwrap_or(0),
-                        date: x["date_published"].as_str().unwrap_or("").chars().take(10).collect(),
-                    })
                     .collect()
             })
         })
@@ -207,7 +195,7 @@ pub fn project(id: &str) -> Result<Info, String> {
         donations,
         gallery,
         members,
-        versions,
+        versions: Vec::new(),
         body: v["body"].as_str().unwrap_or("").to_string(),
         categories: cats,
         loaders: strings(&v["loaders"]),
@@ -219,6 +207,26 @@ pub fn project(id: &str) -> Result<Info, String> {
         env,
         links,
     })
+}
+
+/// Version overview for the project page, newest first, without changelogs (they are most of the payload).
+pub fn version_rows(id: &str) -> Result<Vec<VersionRow>, String> {
+    let rows = get(&format!("/project/{id}/version"), &[("include_changelog", "false")])?
+        .as_array()
+        .ok_or("bad version list")?
+        .iter()
+        .take(200)
+        .map(|x| VersionRow {
+            name: x["name"].as_str().unwrap_or("").to_string(),
+            number: x["version_number"].as_str().unwrap_or("").to_string(),
+            vtype: x["version_type"].as_str().unwrap_or("release").to_string(),
+            game_versions: strings(&x["game_versions"]),
+            loaders: strings(&x["loaders"]),
+            downloads: x["downloads"].as_u64().unwrap_or(0),
+            date: x["date_published"].as_str().unwrap_or("").chars().take(10).collect(),
+        })
+        .collect();
+    Ok(rows)
 }
 
 /// Lowercase hex SHA-1 of a file (for Modrinth hash lookup).

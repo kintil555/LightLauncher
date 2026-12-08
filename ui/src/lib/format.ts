@@ -17,5 +17,8 @@ export function tileColor(name: string): string {
   for (const b of new TextEncoder().encode(name)) h = BigInt.asUintN(64, h * 31n + BigInt(b));
   return TILE[Number(h % BigInt(TILE.length))];
 }
-export const loaderIcon = (l: string) => `/loaders/${["fabric", "quilt", "forge", "neoforge"].includes(l) ? l : "vanilla"}.png`;
+const LOADER_ICONS: Record<string, string> = {
+  vanilla: "/loaders/vanilla.png", fabric: "/loaders/fabric.svg", quilt: "/loaders/quilt.svg", forge: "/loaders/forge.svg", neoforge: "/loaders/neoforge.png",
+};
+export const loaderIcon = (l: string) => LOADER_ICONS[l] ?? LOADER_ICONS.vanilla;
 export const loaderLabel = (l: string) => ({ vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" } as Record<string, string>)[l] ?? "Vanilla";

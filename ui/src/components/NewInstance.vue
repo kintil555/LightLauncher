@@ -1,65 +1,32 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+// "Create instance", Modrinth style: name, loader chips (greyed when the Minecraft version has no build of that loader),
+// game version, loader version. Creating installs everything (Java, loader, libraries, assets) right away.
+import { onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { createInstance, gameVersions, installContent, loaderList, loaderPreferred, loaderVersions, type VersionEntry } from "../api";
+import { createInstance, installContent } from "../api";
 import { refreshApp } from "../app";
+import { useLoaderPick } from "../lib/loaderPick";
+import LoaderPicker from "./LoaderPicker.vue";
 import Modal from "./Modal.vue";
-import Select from "./Select.vue";
 
 /** `pending`: content to install into the new instance as soon as it exists (Discover > Install > New instance). */
 const props = defineProps<{ pending?: { project: string; title: string; ptype: string } }>();
 const emit = defineEmits<{ close: []; created: [id: string] }>();
 const router = useRouter();
 
-const versions = ref<VersionEntry[]>([]);
-const loaders = ref<[string, string][]>([]);
-const error = ref("");
+const pick = useLoaderPick();
 const name = ref("");
-const kind = ref("release");
-const version = ref("");
-const loader = ref("vanilla");
-const loaderVer = ref("");
-const loaderVers = ref<string[]>([]);
 const creating = ref(false);
-const loadingLoader = ref(false);
-
-const kinds: [string, string][] = [["release", "Release"], ["snapshot", "Snapshot"], ["old_beta", "Old Beta"], ["old_alpha", "Old Alpha"]];
-const shown = computed(() => versions.value.filter((v) => v.kind === kind.value));
-const ready = computed(() => !!version.value && (loader.value === "vanilla" || !!loaderVer.value) && !creating.value);
-
-onMounted(async () => {
-  try {
-    [versions.value, loaders.value] = await Promise.all([gameVersions(), loaderList()]);
-  } catch (e) {
-    error.value = String(e);
-  }
-});
-watch(shown, (s) => { if (!s.some((v) => v.id === version.value)) version.value = s[0]?.id ?? ""; });
-watch([loader, version], async () => {
-  loaderVers.value = [];
-  loaderVer.value = "";
-  if (loader.value === "vanilla" || !version.value) return;
-  const want = loader.value;
-  loadingLoader.value = true;
-  error.value = "";
-  try {
-    const v = await loaderVersions(want, version.value);
-    if (want === loader.value) {
-      loaderVers.value = v;
-      loaderVer.value = await loaderPreferred(v);
-    }
-  } catch (e) {
-    error.value = String(e);
-  } finally {
-    if (want === loader.value) loadingLoader.value = false;
-  }
-});
+const error = ref("");
+onMounted(() => void pick.load());
 
 async function create() {
+  if (!pick.valid.value || creating.value) return;
   creating.value = true;
   error.value = "";
   try {
-    const inst = await createInstance(name.value, version.value, kind.value, loader.value, loaderVer.value);
+    const p = pick;
+    const inst = await createInstance(name.value.trim() || p.autoName.value, p.version.value, p.entry.value?.kind ?? "release", p.loader.value, p.loaderVer.value);
     if (props.pending) await installContent(inst.id, props.pending.project, props.pending.title, props.pending.ptype);
     await refreshApp();
     emit("created", inst.id);
@@ -74,21 +41,21 @@ async function create() {
 </script>
 
 <template>
-  <Modal title="New instance" :width="380" @close="emit('close')">
-    <label class="field">Name<input v-model="name" class="inp" placeholder="My instance" /></label>
-    <Select v-model="kind" label="Type" :options="kinds.map((k) => ({ value: k[0], label: k[1] }))" />
-    <Select v-model="version" label="Version" placeholder="loading…" :options="shown.map((v) => ({ value: v.id, label: v.id }))" />
-    <Select v-model="loader" label="Loader" :options="loaders.map((l) => ({ value: l[0], label: l[1] }))" />
-    <template v-if="loader !== 'vanilla'">
-      <p v-if="loadingLoader" class="muted">Loading loader versions…</p>
-      <p v-else-if="!loaderVers.length" class="err">Not available for this Minecraft version.</p>
-      <Select v-else v-model="loaderVer" label="Loader version" :options="loaderVers.map((v) => ({ value: v, label: v }))" />
-    </template>
-    <p v-if="error" class="err">{{ error }}</p>
-    <div class="row"><button class="btn accent" :disabled="!ready" @click="create">Create &amp; download</button></div>
+  <Modal title="Create instance" :width="480" @close="emit('close')">
+    <div v-if="pending" class="card row pend"><span class="muted">Installs</span><b>{{ pending.title }}</b></div>
+    <label class="field"><b>Name</b><input v-model="name" class="inp" :placeholder="pick.autoName.value" @keydown.enter="create" /></label>
+    <LoaderPicker :pick="pick" />
+    <p v-if="error || pick.error.value" class="err">{{ error || pick.error.value }}</p>
+    <div class="row foot">
+      <button class="btn" @click="emit('close')">Cancel</button>
+      <button class="btn accent" :disabled="!pick.valid.value || creating" @click="create"><i v-if="creating" class="spin" />{{ creating ? "Creating…" : "Create" }}</button>
+    </div>
   </Modal>
 </template>
 
 <style scoped>
-.field { display: grid; gap: 6px; }
+.field { display: grid; gap: 8px; }
+.field > b { font-weight: 600; }
+.pend { gap: 8px; padding: 10px 14px; }
+.foot { justify-content: flex-end; margin-top: 4px; }
 </style>

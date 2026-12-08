@@ -52,3 +52,16 @@ NEVER been compiled — expect to fix small errors from the first CI run.
 
 ## Still to port from the egui code (see `git show 8c36b06:src/...`)
 skins.rs, skinview.rs, seedmap.rs, blocks.rs, appsettings.rs (storage cleanup, move data folder), updater.rs, icons.rs, theme.rs (accent/glass/dock look).
+
+## Fix pass (UI freezes, instance creation, Modrinth parity)
+- UI freeze root cause: sync `#[tauri::command]`s run on the main thread (blocks the webview event loop). All
+  commands except `map_show` / `map_hide` / `restart_app` are now `#[tauri::command(async)]` or `async fn`.
+- Seed Map: the native child webview could be re-shown after leaving the page (async `map_show` finishing after unmount)
+  and then swallowed every click. Guarded with an `alive` flag + `mapHide()` on every route change (App.vue).
+- New instance = Modrinth flow (`components/LoaderPicker.vue` + `lib/loaderPick.ts`): loader chips greyed when the
+  Minecraft version has no build (`loader_support` command, `loader::game_versions`), Stable / Latest / Other.
+  Creating installs everything at once (`launch::install`: Java, loader, libraries, client, assets).
+- Instance settings: Modrinth sidebar layout; Installation tab changes version / loader and Repair (`reinstall_instance`).
+- Project page: `project_info` no longer downloads the full version list (MBs); members load in parallel, info is cached,
+  versions come from `project_version_rows` (no changelogs) when the tab opens. Description HTML is cached, images lazy.
+- Loader icons: `ui/public/loaders/{fabric,forge,quilt}.svg` (pixel-grid fox traced cell by cell, Forge anvil, Quilt patch grid).

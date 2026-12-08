@@ -214,14 +214,39 @@ pub fn launch(inst: store::Instance, entry: VersionEntry, dls: Downloads, ctx: N
     });
 }
 
-fn run(
-    inst: &store::Instance,
-    entry: &VersionEntry,
-    dls: &Downloads,
-    ctx: &Notify,
-    log: &(impl Fn(String) + Clone + Send + 'static),
-    running: &Running,
-) -> Result<(), String> {
+/// Everything the game needs on disk, ready to build the command line from.
+struct Prepared {
+    v: Value,
+    java: String,
+    cp: Vec<PathBuf>,
+    version_name: String,
+    game_dir: PathBuf,
+    assets_root: PathBuf,
+    ai_id: String,
+    natives_dir: PathBuf,
+    libs_dir: PathBuf,
+}
+
+/// Installs an instance the way the Modrinth App does on creation: Java runtime, loader, libraries, client jar
+/// and assets, so the first Play starts right away. The instance is marked busy (not running) meanwhile.
+pub fn install(inst: store::Instance, entry: VersionEntry, dls: Downloads, ctx: Notify, logs: Logs, running: Running) {
+    running.lock().unwrap().insert(inst.id.clone(), None);
+    ctx.request_repaint();
+    std::thread::spawn(move || {
+        let log = |m: String| {
+            push_log(&logs, &inst.id, m);
+            ctx.request_repaint();
+        };
+        match prepare(&inst, &entry, &dls, &ctx, &log) {
+            Ok(_) => log(format!("Minecraft {} is installed and ready to play", entry.id)),
+            Err(e) => log(format!("ERROR: {e}")),
+        }
+        running.lock().unwrap().remove(&inst.id);
+        ctx.request_repaint();
+    });
+}
+
+fn prepare(inst: &store::Instance, entry: &VersionEntry, dls: &Downloads, ctx: &Notify, log: &dyn Fn(String)) -> Result<Prepared, String> {
     let root = store::root();
     let vdir = store::versions_dir().join(&entry.id);
     let vjson_path = vdir.join(format!("{}.json", entry.id));
@@ -350,6 +375,18 @@ fn run(
         }
     }
 
+    Ok(Prepared { v, java, cp, version_name, game_dir, assets_root, ai_id, natives_dir, libs_dir })
+}
+
+fn run(
+    inst: &store::Instance,
+    entry: &VersionEntry,
+    dls: &Downloads,
+    ctx: &Notify,
+    log: &(impl Fn(String) + Clone + Send + 'static),
+    running: &Running,
+) -> Result<(), String> {
+    let Prepared { v, java, cp, version_name, game_dir, assets_root, ai_id, natives_dir, libs_dir } = prepare(inst, entry, dls, ctx, log)?;
     // ---- arguments ----
     let sep = if cfg!(windows) { ";" } else { ":" };
     let classpath = cp.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(sep);

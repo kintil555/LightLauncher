@@ -58,18 +58,29 @@ function installHooks() {
     if (el.nodeName === "IFRAME" || el.nodeName === "IMG") {
       const src = embedUrl(el.getAttribute("src") ?? "");
       if (src) el.replaceWith(makeFrame(src));
+      // big GIF banners are common: decode them only when scrolled into view
+      else if (el.nodeName === "IMG") {
+        el.setAttribute("loading", "lazy");
+        el.setAttribute("decoding", "async");
+      }
     }
   });
 }
 
+// Parsed descriptions are kept (capped) so going back to a mod does not re-run marked + DOMPurify.
+const rendered = new Map<string, string>();
 export function renderDescription(md: string): string {
+  const hit = rendered.get(md);
+  if (hit !== undefined) return hit;
   installHooks();
   const html = marked.parse(md, { async: false, gfm: true, breaks: false }) as string;
   const clean = DOMPurify.sanitize(html, {
     ADD_TAGS: ["iframe"],
-    ADD_ATTR: ["src", "allowfullscreen"],
+    ADD_ATTR: ["src", "allowfullscreen", "loading", "decoding"],
     FORBID_TAGS: ["style", "form", "input", "button", "script", "object", "embed"],
     FORBID_ATTR: ["style"],
   });
+  if (rendered.size >= 32) rendered.clear();
+  rendered.set(md, clean);
   return clean;
 }

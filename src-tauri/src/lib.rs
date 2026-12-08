@@ -1,7 +1,7 @@
 //! Tauri shell. Every command is a thin wrapper over `lightlauncher-core`; blocking work runs on
 //! Tauri's async runtime threads (`async` commands + `spawn_blocking`) so the UI never freezes.
 //! Long jobs (downloads, launch) run on core threads and report through the `progress` event.
-use lightlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, runtime, settings, skins, store, thumb, updater, Notify};
+use lightlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, settings, skins, store, thumb, updater, Notify};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +23,9 @@ struct AppState {
     auth: auth::AuthState,
     updater: updater::Shared,
     mig: appdata::MigState,
+    /// loader id -> Minecraft versions it supports, fetched once per session
+    loader_games: Mutex<HashMap<String, Vec<String>>>,
+    project_cache: Mutex<HashMap<String, modrinth::Info>>,
 }
 
 /// Runs a blocking core call off the UI thread and flattens the join error into the `String` errors the core uses.
@@ -76,9 +79,25 @@ async fn search_projects(q: String, ptype: String, mc: Option<String>, loaders: 
     .await
 }
 
+/// Project page data, cached for the session (re-opening a mod is instant). Capped like every cache here.
 #[tauri::command]
-async fn project_info(id: String) -> Result<modrinth::Info, String> {
-    blocking(move || hub::info(&id)).await
+async fn project_info(state: State<'_, AppState>, id: String) -> Result<modrinth::Info, String> {
+    if let Some(i) = state.project_cache.lock().unwrap().get(&id) {
+        return Ok(i.clone());
+    }
+    let key = id.clone();
+    let info = blocking(move || hub::info(&id)).await?;
+    let mut c = state.project_cache.lock().unwrap();
+    if c.len() >= 48 {
+        c.clear();
+    }
+    c.insert(key, info.clone());
+    Ok(info)
+}
+
+#[tauri::command]
+async fn project_version_rows(id: String) -> Result<Vec<modrinth::VersionRow>, String> {
+    blocking(move || hub::version_rows(&id)).await
 }
 
 #[tauri::command]
@@ -97,7 +116,7 @@ async fn game_versions(state: State<'_, AppState>) -> Result<Vec<mojang::Version
     ensure_manifest(state.inner()).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn loader_list() -> Vec<(String, String)> {
     loader::LOADERS.iter().map(|(id, label)| (id.to_string(), label.to_string())).collect()
 }
@@ -107,14 +126,37 @@ async fn loader_versions(loader: String, mc: String) -> Result<Vec<String>, Stri
     blocking(move || loader::versions(&loader, &mc)).await
 }
 
+/// Which loaders support which Minecraft versions (greys out impossible combinations in New instance).
+/// A loader whose metadata cannot be fetched is left out, so the UI can say why.
 #[tauri::command]
+async fn loader_support(state: State<'_, AppState>) -> Result<HashMap<String, Vec<String>>, String> {
+    let all: Vec<String> = ensure_manifest(state.inner()).await?.into_iter().map(|e| e.id).collect();
+    let mut out = state.loader_games.lock().unwrap().clone();
+    let missing: Vec<&str> = loader::LOADERS.iter().map(|l| l.0).filter(|l| !out.contains_key(*l)).collect();
+    let jobs: Vec<_> = missing
+        .into_iter()
+        .map(|l| {
+            let (l, all) = (l.to_string(), all.clone());
+            tauri::async_runtime::spawn_blocking(move || (l.clone(), loader::game_versions(&l, &all)))
+        })
+        .collect();
+    for j in jobs {
+        if let Ok((l, Ok(list))) = j.await {
+            state.loader_games.lock().unwrap().insert(l.clone(), list.clone());
+            out.insert(l, list);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command(async)]
 fn loader_preferred(list: Vec<String>) -> String {
     loader::preferred(&list)
 }
 
 // ---------- Instances ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_instances(state: State<'_, AppState>) -> Vec<store::Instance> {
     let mut all = store::load();
     let fresh: Vec<store::Instance> = std::mem::take(&mut *state.pending.lock().unwrap());
@@ -164,34 +206,52 @@ async fn create_instance(
     Ok(inst)
 }
 
-/// Client jar download + loader install; mirrors `App::install_instance` of the egui app.
+/// Full install right after creation (Java, loader, libraries, client jar, assets), like the Modrinth App.
 fn install_instance(app: &AppHandle, state: &AppState, inst: store::Instance, entry: mojang::VersionEntry) {
-    let ctx = notifier(app);
-    if inst.loader == "vanilla" {
-        launch::push_log(&state.logs, &inst.id, format!("Downloading client jar {}…", inst.version));
-        mojang::start_client_download(entry, state.downloads.clone(), ctx);
-        return;
-    }
-    // Marked as busy so Play cannot start a second install.
-    state.running.lock().unwrap().insert(inst.id.clone(), None);
-    let (dls, logs, running) = (state.downloads.clone(), state.logs.clone(), state.running.clone());
-    std::thread::spawn(move || {
-        let log = |m: String| {
-            launch::push_log(&logs, &inst.id, m);
-            ctx.request_repaint();
-        };
-        let res = runtime::major_for(&entry)
-            .and_then(|m| runtime::ensure(&inst.java, m, &dls, &ctx, &log))
-            .and_then(|java| loader::ensure(&inst.loader, &entry, &inst.loader_version, &java, &dls, &ctx, &log));
-        if let Err(e) = res {
-            log(format!("ERROR: {e}"));
-        }
-        running.lock().unwrap().remove(&inst.id);
-        ctx.request_repaint();
-    });
+    launch::push_log(&state.logs, &inst.id, format!("Installing Minecraft {}…", inst.version));
+    launch::install(inst, entry, state.downloads.clone(), notifier(app), state.logs.clone(), state.running.clone());
 }
 
+/// Installation tab: switch Minecraft / loader version (when given) and install again. Also "Repair": the install
+/// downloads only what is missing or broken, so running it on an unchanged instance restores deleted files.
 #[tauri::command]
+async fn reinstall_instance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    version: Option<String>,
+    kind: Option<String>,
+    loader: Option<String>,
+    loader_version: Option<String>,
+) -> Result<store::Instance, String> {
+    if state.running.lock().unwrap().contains_key(&id) {
+        return Err("Stop the instance before changing its installation".into());
+    }
+    let mut all = store::load();
+    let inst = all.iter_mut().find(|i| i.id == id).ok_or("Instance not found")?;
+    if let Some(v) = version {
+        inst.version = v;
+    }
+    if let Some(k) = kind {
+        inst.kind = k;
+    }
+    if let Some(l) = loader {
+        inst.loader = l;
+    }
+    if let Some(lv) = loader_version {
+        inst.loader_version = lv;
+    }
+    if inst.loader == "vanilla" {
+        inst.loader_version.clear();
+    }
+    let inst = inst.clone();
+    store::save(&all);
+    let entry = find_entry(state.inner(), &inst.version).await?;
+    install_instance(&app, state.inner(), inst.clone(), entry);
+    Ok(inst)
+}
+
+#[tauri::command(async)]
 fn update_instance(inst: store::Instance) -> Result<(), String> {
     let mut all = store::load();
     let slot = all.iter_mut().find(|i| i.id == inst.id).ok_or("Instance not found")?;
@@ -200,7 +260,7 @@ fn update_instance(inst: store::Instance) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_instance(state: State<'_, AppState>, id: String) -> Result<(), String> {
     if state.running.lock().unwrap().contains_key(&id) {
         return Err("Stop the instance before deleting it".into());
@@ -213,7 +273,7 @@ fn delete_instance(state: State<'_, AppState>, id: String) -> Result<(), String>
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn duplicate_instance(state: State<'_, AppState>, id: String) -> Result<store::Instance, String> {
     if state.running.lock().unwrap().contains_key(&id) {
         return Err("Stop the instance before duplicating it".into());
@@ -241,23 +301,23 @@ async fn play(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn stop(state: State<'_, AppState>, id: String) {
     launch::stop(&state.running, &id);
 }
 
 /// Ids that are busy (installing or running) and whether the game process exists yet.
-#[tauri::command]
+#[tauri::command(async)]
 fn running_instances(state: State<'_, AppState>) -> HashMap<String, bool> {
     state.running.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.is_some())).collect()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn instance_logs(state: State<'_, AppState>, id: String) -> Vec<String> {
     state.logs.lock().unwrap().get(&id).cloned().unwrap_or_default()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn instance_content(id: String, folder: String) -> Result<Vec<String>, String> {
     match folder.as_str() {
         "mods" | "resourcepacks" | "shaderpacks" | "datapacks" => Ok(store::content(&id, &folder)),
@@ -266,13 +326,13 @@ fn instance_content(id: String, folder: String) -> Result<Vec<String>, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_instance_folder(id: String) {
     store::open_folder(&store::instance_dir(&id));
 }
 
 /// Installs a Modrinth project (mod, resource pack, shader) into an instance, with dependencies.
-#[tauri::command]
+#[tauri::command(async)]
 fn install_content(app: AppHandle, state: State<'_, AppState>, id: String, project: String, title: String, ptype: String) -> Result<(), String> {
     let inst = store::load().into_iter().find(|i| i.id == id).ok_or("Instance not found")?;
     launch::push_log(&state.logs, &id, format!("Installing {title}…"));
@@ -281,7 +341,7 @@ fn install_content(app: AppHandle, state: State<'_, AppState>, id: String, proje
 }
 
 /// Opens an http(s) link in the system browser (description links must never navigate the app webview).
-#[tauri::command]
+#[tauri::command(async)]
 fn open_url(url: String) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("Only http(s) links can be opened".into());
@@ -303,20 +363,20 @@ fn modpack_env(app: &AppHandle, st: &AppState) -> modpack::Env {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn curseforge_available() -> bool {
     curseforge::available()
 }
 
 /// Installs (or updates, when `update` is an instance id) a modpack version picked from Modrinth / CurseForge.
-#[tauri::command]
+#[tauri::command(async)]
 fn install_modpack(app: AppHandle, state: State<'_, AppState>, project: String, version: String, url: String, filename: String, update: Option<String>) {
     let upd = update.and_then(|id| store::load().into_iter().find(|i| i.id == id));
     modpack::start(modpack::Source::Url { url, filename, project, version }, upd, modpack_env(&app, state.inner()));
 }
 
 /// Imports a local .mrpack / CurseForge .zip.
-#[tauri::command]
+#[tauri::command(async)]
 fn import_modpack(app: AppHandle, state: State<'_, AppState>, path: String) {
     modpack::start(modpack::Source::File(path.into()), None, modpack_env(&app, state.inner()));
 }
@@ -345,7 +405,7 @@ struct AccountState {
     client_id: String,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn account_state(state: State<'_, AppState>) -> AccountState {
     let account = state.account.lock().unwrap().as_ref().map(|a| AccountInfo { name: a.name.clone(), uuid: a.uuid.clone() });
     let auth = match &*state.auth.lock().unwrap() {
@@ -357,7 +417,7 @@ fn account_state(state: State<'_, AppState>) -> AccountState {
     AccountState { account, auth, client_id: store::client_id() }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn login_start(app: AppHandle, state: State<'_, AppState>, client_id: String) -> Result<(), String> {
     let id = client_id.trim().to_string();
     if !config::is_valid_client_id(&id) {
@@ -368,12 +428,12 @@ fn login_start(app: AppHandle, state: State<'_, AppState>, client_id: String) ->
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn login_cancel(state: State<'_, AppState>) {
     *state.auth.lock().unwrap() = auth::Auth::Idle;
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn sign_out(state: State<'_, AppState>) {
     auth::sign_out(&state.account);
     *state.auth.lock().unwrap() = auth::Auth::Idle;
@@ -381,37 +441,37 @@ fn sign_out(state: State<'_, AppState>) {
 
 // ---------- Skins ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn skins_list() -> skins::Saved {
     skins::load()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn skin_texture(id: String) -> Result<String, String> {
     skins::skin_data_url(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn skin_upsert(id: Option<String>, name: String, slim: bool, cape: Option<String>, png: Option<String>) -> Result<skins::Saved, String> {
     skins::upsert(id, name, slim, cape, png)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn skin_delete(id: String) -> Result<skins::Saved, String> {
     skins::delete(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn skin_select(id: String) -> Result<skins::Saved, String> {
     skins::select(&id)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn skin_import(name: String, data_url: String, slim: bool, cape: Option<String>, uuid: Option<String>) -> Result<skins::Saved, String> {
     skins::import_data_url(&name, &data_url, slim, cape, uuid)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn skin_mark_imported(uuid: String) -> Result<skins::Saved, String> {
     skins::mark_imported(&uuid)
 }
@@ -453,22 +513,22 @@ async fn test_java(path: String) -> Result<String, String> {
     blocking(move || appdata::java_version(&path)).await
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn migrate_data(app: AppHandle, state: State<'_, AppState>, dst: String, delete_old: bool) -> Result<(), String> {
     appdata::start_migration(dst.into(), delete_old, state.mig.clone(), notifier(&app))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn migration_state(state: State<'_, AppState>) -> appdata::Mig {
     state.mig.lock().unwrap().clone()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn path_exists(path: String) -> bool {
     std::path::Path::new(&path).is_file()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn default_root() -> String {
     store::default_root().to_string_lossy().to_string()
 }
@@ -480,7 +540,7 @@ struct MoveTarget {
 }
 
 /// Where a picked folder would move the data to (a non-empty folder gets its own sub folder) and why not, if invalid.
-#[tauri::command]
+#[tauri::command(async)]
 fn migration_target(picked: String) -> MoveTarget {
     let p = std::path::PathBuf::from(picked);
     let t = if appdata::is_effectively_empty(&p) { p } else { p.join("EmeraldLauncher") };
@@ -495,7 +555,7 @@ struct Locations {
     curseforge_key_set: bool,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn locations() -> Locations {
     Locations {
         data: store::root().to_string_lossy().to_string(),
@@ -505,12 +565,12 @@ fn locations() -> Locations {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_curseforge_key(key: String) {
     store::save_curseforge_key(key.trim());
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_path(path: String) {
     store::open_folder(std::path::Path::new(&path));
 }
@@ -538,12 +598,12 @@ async fn pick_folder() -> Option<String> {
 
 // ---------- Updater ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn update_state(state: State<'_, AppState>) -> updater::State {
     state.updater.lock().unwrap().clone()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn install_update(app: AppHandle, state: State<'_, AppState>) {
     let info = match &*state.updater.lock().unwrap() {
         updater::State::Available(i) => i.clone(),
@@ -560,7 +620,7 @@ fn restart_app(app: AppHandle) {
     app.exit(0);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
 }
@@ -582,7 +642,7 @@ async fn instance_thumb(id: String) -> Result<Option<thumb::Thumb>, String> {
 }
 
 /// Enables / disables a mod or pack by adding / removing the `.disabled` suffix.
-#[tauri::command]
+#[tauri::command(async)]
 fn content_toggle(id: String, folder: String, name: String) -> Result<(), String> {
     let p = content_path(&id, &folder, &name)?;
     let target = match name.strip_suffix(".disabled") {
@@ -592,7 +652,7 @@ fn content_toggle(id: String, folder: String, name: String) -> Result<(), String
     std::fs::rename(p, target).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn content_delete(id: String, folder: String, name: String) -> Result<(), String> {
     let p = content_path(&id, &folder, &name)?;
     if p.is_dir() {
@@ -603,7 +663,7 @@ fn content_delete(id: String, folder: String, name: String) -> Result<(), String
 }
 
 /// Reads a small file (skin PNG) as base64 for the frontend.
-#[tauri::command]
+#[tauri::command(async)]
 fn read_file_b64(path: String) -> Result<String, String> {
     use base64::Engine;
     let md = std::fs::metadata(&path).map_err(|e| e.to_string())?;
@@ -625,7 +685,7 @@ struct InstInfo {
 }
 
 /// Header / Files tab data: folder, client jar state, loader install state.
-#[tauri::command]
+#[tauri::command(async)]
 fn instance_info(id: String) -> Option<InstInfo> {
     let inst = store::load().into_iter().find(|i| i.id == id)?;
     let jar = store::jar_path(&inst.version);
@@ -697,7 +757,7 @@ async fn resolve_installed(id: String, folder: String, name: String) -> Result<R
 }
 
 /// "+ Add file": copies the picked files into the instance's content folder.
-#[tauri::command]
+#[tauri::command(async)]
 fn add_content(id: String, folder: String, paths: Vec<String>) -> Result<usize, String> {
     if !["mods", "resourcepacks", "shaderpacks", "datapacks"].contains(&folder.as_str()) {
         return Err("Invalid folder".into());
@@ -743,7 +803,7 @@ struct WorldOut {
     player: Option<([f64; 3], i32)>,
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn instance_worlds(id: String) -> Vec<WorldOut> {
     nbt::instance_worlds(&store::instance_dir(&id))
         .into_iter()
@@ -813,24 +873,24 @@ fn map_hide(app: AppHandle) {
 
 // ---------- Downloads ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn downloads(state: State<'_, AppState>) -> Vec<mojang::Download> {
     state.downloads.lock().unwrap().clone()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn clear_finished_downloads(state: State<'_, AppState>) {
     state.downloads.lock().unwrap().retain(|d| d.status == mojang::Status::Running);
 }
 
 // ---------- Settings ----------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_settings() -> settings::Settings {
     settings::load()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_settings(s: settings::Settings) {
     settings::save(&s);
 }
@@ -848,6 +908,8 @@ pub fn run() {
             auth: Arc::new(Mutex::new(auth::Auth::Idle)),
             updater: updater::new_state(),
             mig: Arc::new(Mutex::new(appdata::Mig::default())),
+            loader_games: Mutex::new(HashMap::new()),
+            project_cache: Mutex::new(HashMap::new()),
         })
         .setup(|app| {
             config::ensure_file();
@@ -859,13 +921,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             search_projects,
             project_info,
+            project_version_rows,
             project_versions,
             game_versions,
             loader_list,
             loader_versions,
+            loader_support,
             list_instances,
             create_instance,
             update_instance,
+            reinstall_instance,
             delete_instance,
             duplicate_instance,
             play,
