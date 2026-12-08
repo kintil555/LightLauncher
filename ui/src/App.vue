@@ -19,6 +19,14 @@ const router = useRouter();
 const nav = setupNav(router);
 const win = getCurrentWindow();
 const menu = ref(false);
+const maximized = ref(false);
+let unResize: (() => void) | undefined;
+const syncMaximized = async () => (maximized.value = await win.isMaximized().catch(() => false));
+onMounted(async () => {
+  await syncMaximized();
+  unResize = await win.onResized(() => void syncMaximized()).catch(() => undefined);
+});
+onUnmounted(() => unResize?.());
 const error = ref("");
 watch(menu, (v) => setOverlay("dockmenu", v));
 // like egui `SkinsUi::poll`: the account's skin is fetched as soon as someone is signed in, on any page
@@ -114,24 +122,27 @@ async function toggle() {
 <template>
   <div class="shell">
     <header class="top glassy" data-tauri-drag-region>
-      <img src="/logo.png" width="34" height="34" alt="" data-tauri-drag-region />
+      <img src="/logo.png" width="28" height="28" alt="" data-tauri-drag-region />
       <strong class="name" data-tauri-drag-region>LightLauncher</strong>
-      <button class="circ" :disabled="trail.list.length < 2" @click="nav.back()"><Icon n="back" :size="18" /></button>
-      <button class="circ" :disabled="!trail.fwd.length" @click="nav.forward()"><Icon n="fwd" :size="18" /></button>
+      <button class="hbtn" title="Back" :disabled="trail.list.length < 2" @click="nav.back()"><Icon n="back" :size="17" /></button>
+      <button class="hbtn" title="Forward" :disabled="!trail.fwd.length" @click="nav.forward()"><Icon n="fwd" :size="17" /></button>
       <nav class="crumbs" data-tauri-drag-region>
         <template v-for="(c, i) in crumbs" :key="i">
-          <span v-if="i" class="muted">›</span>
+          <Icon v-if="i" n="fwd" :size="13" class="muted sepc" />
           <span :class="i + 1 === crumbs.length ? 'cur' : 'muted link'" @click="i + 1 < crumbs.length && nav.jump(i)">{{ ellipsize(c, 24) }}</span>
         </template>
       </nav>
       <span class="grow" data-tauri-drag-region />
       <span class="pill" :class="{ on: runningCount > 0 }"><i />{{ runningCount ? `${runningCount} running` : "No instances running" }}</span>
       <Downloads />
-      <button class="btn tall" title="Microsoft account" @click="app.accountOpen = true">{{ accountLabel }}</button>
-      <button class="btn tall" style="width: 44px; padding: 0" title="App settings" @click="app.settingsOpen = true"><Icon n="gear" :size="17" /></button>
-      <button class="win" @click="win.minimize()"><Icon n="min" :size="16" /></button>
-      <button class="win" @click="win.toggleMaximize()"><Icon n="max" :size="14" /></button>
-      <button class="win close" @click="win.close()"><Icon n="close" :size="16" /></button>
+      <button class="hbtn account" title="Microsoft account" @click="app.accountOpen = true"><Icon n="user" :size="16" />{{ accountLabel }}</button>
+      <button class="hbtn" title="App settings" @click="app.settingsOpen = true"><Icon n="gear" :size="17" /></button>
+      <span class="divider" />
+      <div class="wins">
+        <button class="win" title="Minimize" aria-label="Minimize" @click="win.minimize()"><Icon n="min" :size="16" :sw="1.5" /></button>
+        <button class="win" :title="maximized ? 'Restore' : 'Maximize'" :aria-label="maximized ? 'Restore' : 'Maximize'" @click="win.toggleMaximize()"><Icon :n="maximized ? 'restore' : 'max'" :size="15" :sw="1.5" /></button>
+        <button class="win close" title="Close" aria-label="Close" @click="win.close()"><Icon n="close" :size="17" :sw="1.5" /></button>
+      </div>
     </header>
     <main class="page" :class="{ withbar: isBar }">
       <p v-if="error" class="err">{{ error }}</p>
@@ -178,22 +189,22 @@ async function toggle() {
 
 <style scoped>
 .shell { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
-.top { display: flex; gap: 8px; align-items: center; height: 60px; padding: 0 12px 0 18px; background: var(--panel); position: relative; z-index: 5; }
-.name { font-size: 20px; margin-right: 8px; }
-.circ { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; border: 1px solid rgba(0,0,0,.27); background: linear-gradient(135deg, color-mix(in srgb, var(--card-hover) 85%, #000), color-mix(in srgb, var(--card-hover) 70%, var(--card))); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); transition: filter .12s; }
-.circ:hover:not(:disabled) { filter: brightness(1.25); }
-.circ:disabled { opacity: .35; cursor: default; }
-.crumbs { display: flex; gap: 8px; font-size: 16px; white-space: nowrap; }
+.top { display: flex; gap: 6px; align-items: center; height: 52px; padding: 0 0 0 16px; background: var(--panel); border-bottom: 1px solid var(--card); position: relative; z-index: 5; user-select: none; }
+.name { font-size: 17px; margin-right: 10px; }
+.crumbs { display: flex; align-items: center; gap: 6px; margin-left: 6px; font-size: 14px; white-space: nowrap; }
 .cur { color: var(--text); }
 .link { cursor: pointer; }
 .link:hover { color: var(--text); }
-.pill { display: flex; align-items: center; gap: 8px; background: var(--card); border-radius: 18px; padding: 6px 14px; color: var(--muted); }
+.pill { display: flex; align-items: center; gap: 8px; background: var(--card); border-radius: 16px; padding: 4px 12px; margin-right: 4px; font-size: 13px; color: var(--muted); }
 .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .pill.on { color: var(--accent); }
 .pill.on i { background: var(--accent); }
-.win { width: 44px; height: 36px; display: grid; place-items: center; border: 0; background: transparent; border-radius: 8px; }
-.win:hover { background: var(--card-hover); }
-.win.close:hover { background: var(--danger); }
+.account { color: var(--text); padding: 0 12px; background: var(--card); }
+.divider { width: 1px; height: 20px; margin: 0 6px; background: var(--card-hover); }
+.wins { display: flex; align-self: stretch; }
+.win { width: 46px; display: grid; place-items: center; padding: 0; border: 0; background: transparent; color: var(--muted); transition: background .12s, color .12s; }
+.win:hover { background: var(--card-hover); color: var(--text); }
+.win.close:hover { background: rgb(232 17 35); color: #fff; }
 .page { box-sizing: border-box; overflow: auto; padding: 26px 32px 110px; min-height: 0; }
 .page.withbar { padding-bottom: 92px; }
 .fade { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; pointer-events: none; z-index: 5; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 92%, transparent)); }

@@ -64,7 +64,11 @@ html.glass .glassy { backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop
 .ok { color: var(--accent); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--card-hover); border-radius: 4px; }
-.btn.tall { height: 36px; min-width: 44px; }
+/* title-bar buttons: flat until hovered */
+.hbtn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 7px; height: 32px; min-width: 32px; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); white-space: nowrap; transition: background .12s, color .12s; }
+.hbtn:hover:not(:disabled) { background: var(--card-hover); color: var(--text); }
+.hbtn:disabled { opacity: .35; cursor: default; }
+.hbtn.busy { color: var(--accent); }
 h2 { font-size: 26px; font-weight: 600; margin: 0; }
 input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--card-hover); border-top-color: var(--accent); animation: spin .8s linear infinite; }

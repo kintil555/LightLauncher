@@ -40,7 +40,7 @@ async function clear() {
 
 <template>
   <div>
-    <button class="btn tall" :class="{ accent: running.length }" title="Downloads" @click="open = !open"><Icon n="download" :size="16" /><template v-if="running.length">{{ Math.floor(frac * 100) }}%</template></button>
+    <button class="hbtn" :class="{ busy: running.length }" title="Downloads" @click="open = !open"><Icon n="download" :size="17" /><template v-if="running.length">{{ Math.floor(frac * 100) }}%</template></button>
     <div v-if="open" class="pop">
       <div class="row"><strong class="title grow">Downloads</strong><button class="btn sm" @click="clear">Clear finished</button></div>
       <p v-if="!list.length" class="muted">Nothing downloading.</p>
@@ -54,7 +54,7 @@ async function clear() {
 </template>
 
 <style scoped>
-.pop { position: fixed; right: 16px; top: 60px; width: 368px; max-height: 60vh; overflow: auto; display: grid; gap: 10px; padding: 14px; background: var(--popup); border: 1px solid var(--card-hover); border-radius: 14px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); z-index: 30; }
+.pop { position: fixed; right: 16px; top: 52px; width: 368px; max-height: 60vh; overflow: auto; display: grid; gap: 10px; padding: 14px; background: var(--popup); border: 1px solid var(--card-hover); border-radius: 14px; box-shadow: 0 12px 32px rgba(0, 0, 0, .45); z-index: 30; }
 .title { font-size: 18px; color: var(--accent); }
 .item { display: grid; gap: 4px; }
 .s { font-size: 13px; }

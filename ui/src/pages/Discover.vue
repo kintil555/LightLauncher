@@ -106,9 +106,9 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
     <p v-if="busy" class="muted">Searching…</p>
     <p v-else-if="!hits.length && !error" class="muted">Nothing found for this version and loader.</p>
     <div v-if="hits.length" class="row pager">
-      <button class="btn" :disabled="page === 0" @click="page--">‹ Prev</button>
+      <button class="btn" :disabled="page === 0" @click="page--"><Icon n="back" :size="14" />Prev</button>
       <button v-for="n in nums" :key="n" class="chip" :class="{ on: n === page }" @click="page = n">{{ n + 1 }}</button>
-      <button class="btn" :disabled="page + 1 >= pages" @click="page++">Next ›</button>
+      <button class="btn" :disabled="page + 1 >= pages" @click="page++">Next<Icon n="fwd" :size="14" /></button>
       <span class="muted">{{ hits.length }} results  •  page {{ page + 1 }} of {{ pages }}</span>
     </div>
     <div class="list">

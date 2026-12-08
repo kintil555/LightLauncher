@@ -133,7 +133,7 @@ async function removeDraft() {
             role="button" tabindex="0" @click="choose(e.id)" @keydown.enter="choose(e.id)">
             <img v-if="renders[e.id]" :src="renders[e.id]" alt="" />
             <span class="name">{{ ellipsize(e.name, 16) }}</span>
-            <button class="pen" title="Edit" @click.stop="openEdit(e)">✏</button>
+            <button class="pen" title="Edit" @click.stop="openEdit(e)"><Icon n="edit" :size="14" /></button>
           </div>
         </div>
       </section>
@@ -188,7 +188,7 @@ h3 { margin: 0; font-size: 18px; }
 .add b { font-size: 40px; font-weight: 400; line-height: 1; color: var(--accent); }
 .tile img { position: absolute; left: 10px; top: 12px; width: calc(100% - 20px); height: calc(100% - 50px); object-fit: contain; }
 .name { font-size: 15px; white-space: nowrap; }
-.pen { position: absolute; right: 8px; top: 8px; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px; background: rgba(0, 0, 0, .43); visibility: hidden; }
+.pen { position: absolute; right: 8px; top: 8px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: rgba(0, 0, 0, .43); visibility: hidden; }
 .pen:hover { background: var(--card-hover); }
 .tile:hover .pen, .tile.on .pen, .pen:focus-visible { visibility: visible; }
 .dlg { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 22px; align-items: start; }

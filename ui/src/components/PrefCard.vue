@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // Selectable card with a mini launcher preview (egui `pref_card`).
 import DockPreview from "./DockPreview.vue";
+import Icon from "./Icon.vue";
 defineProps<{ title: string; sub: string; selected: boolean; glass: boolean; dock: 0 | 1 }>();
 </script>
 
 <template>
   <button type="button" class="pref" :class="{ sel: selected }" :aria-pressed="selected">
     <DockPreview :variant="dock" :glass="glass" />
-    <span class="name">{{ title }}<i v-if="selected">✔</i></span>
+    <span class="name">{{ title }}<i v-if="selected"><Icon n="check" :size="16" /></i></span>
     <span class="muted sub">{{ sub }}</span>
   </button>
 </template>

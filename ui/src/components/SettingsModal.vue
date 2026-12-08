@@ -14,7 +14,7 @@ import PrefCard from "./PrefCard.vue";
 const emit = defineEmits<{ close: [] }>();
 type Tab = "prefs" | "java" | "res" | "dir";
 const tab = ref<Tab>("prefs");
-const TABS: [Tab, string, string][] = [["prefs", "🎨", "Preferences"], ["java", "☕", "Java installations"], ["res", "📊", "Resource management"], ["dir", "📁", "App directory"]];
+const TABS: [Tab, string, string][] = [["prefs", "palette", "Preferences"], ["java", "coffee", "Java installations"], ["res", "chart", "Resource management"], ["dir", "folder", "App directory"]];
 const version = ref("");
 const status = ref<[string, boolean] | null>(null);
 /** Destructive buttons need a second click. */
@@ -205,7 +205,7 @@ onUnmounted(() => {
         <div class="body">
           <nav class="side">
             <div class="cap">APP</div>
-            <button v-for="t in TABS" :key="t[0]" class="navbtn" :class="{ on: tab === t[0] }" @click="tab = t[0]"><span>{{ t[1] }}</span>{{ t[2] }}</button>
+            <button v-for="t in TABS" :key="t[0]" class="navbtn" :class="{ on: tab === t[0] }" @click="tab = t[0]"><Icon :n="t[1]" :size="17" />{{ t[2] }}</button>
             <span class="grow" />
             <div class="muted ver">LightLauncher {{ version }}</div>
           </nav>
@@ -332,7 +332,7 @@ html.glass .win { background: var(--modal); backdrop-filter: blur(26px) saturate
 header { display: flex; align-items: center; padding: 14px 20px; border-bottom: 1px solid var(--card-hover); }
 h3 { margin: 0; font-size: 20px; }
 .x { width: 30px; padding: 0; }
-.body { display: grid; grid-template-columns: 200px minmax(0, 1fr); min-height: 0; }
+.body { display: grid; grid-template-columns: 216px minmax(0, 1fr); min-height: 0; }
 .side { display: flex; flex-direction: column; gap: 4px; padding: 12px; border-right: 1px solid var(--card-hover); }
 .cap { font-size: 11px; font-weight: 700; color: var(--muted); }
 .navbtn { display: flex; gap: 10px; align-items: center; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; white-space: nowrap; }

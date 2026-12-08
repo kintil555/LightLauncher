@@ -43,7 +43,7 @@ const ptype = computed(() => String(route.query.ptype ?? "mod"));
 
 <template>
   <div>
-    <button class="btn back" @click="router.back()">‹  Back</button>
+    <button class="btn back" @click="router.back()"><Icon n="back" :size="15" />Back</button>
     <div class="card phead">
       <img v-if="icon" :src="icon" width="80" height="80" class="pic" alt="" />
       <div v-else class="pic ph">{{ (title[0] ?? "?").toUpperCase() }}</div>
