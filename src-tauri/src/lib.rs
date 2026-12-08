@@ -872,15 +872,14 @@ fn set_webview_visible<R: tauri::Runtime>(webview: &tauri::Webview<R>, visible: 
     });
 }
 
-/// Shows the WKD map as a child webview over the given rectangle (CSS px, relative to the window).
-#[tauri::command]
-fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+/// One map call at a time: overlapping `map_show`s (resize bursts) used to both see "no webview yet" and both try to
+/// create the label `map`.
+static MAP_LOCK: Mutex<()> = Mutex::new(());
+
+fn map_show_blocking(app: AppHandle, target: tauri::Url, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
     use tauri::{LogicalPosition, LogicalSize, WebviewBuilder, WebviewUrl};
-    let target: tauri::Url = url.parse().map_err(|e: <tauri::Url as std::str::FromStr>::Err| e.to_string())?;
-    if !map_url_ok(&target) {
-        return Err("Only wkd.gg can be shown here".into());
-    }
-    let (pos, size) = (LogicalPosition::new(x, y), LogicalSize::new(w.max(10.0), h.max(10.0)));
+    let _g = MAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (pos, size) = (LogicalPosition::new(x.max(0.0), y.max(0.0)), LogicalSize::new(w.max(10.0), h.max(10.0)));
     if let Some(wv) = app.get_webview("map") {
         wv.set_position(pos).map_err(|e| e.to_string())?;
         wv.set_size(size).map_err(|e| e.to_string())?;
@@ -901,14 +900,33 @@ fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Resu
     }
 }
 
+/// Shows the WKD map as a child webview over the given rectangle (CSS px, relative to the window).
+/// `async` on purpose: a sync command runs on the main thread, and creating a webview from there deadlocks the
+/// whole UI on Windows (Tauri docs); `spawn_blocking` keeps the UI thread free while the main thread builds it.
+#[tauri::command]
+async fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    let target: tauri::Url = url.parse().map_err(|e: <tauri::Url as std::str::FromStr>::Err| e.to_string())?;
+    if !map_url_ok(&target) {
+        return Err("Only wkd.gg can be shown here".into());
+    }
+    if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite()) || w < 10.0 || h < 10.0 {
+        return Ok(()); // layout not ready yet: never size the native view from garbage
+    }
+    tauri::async_runtime::spawn_blocking(move || map_show_blocking(app, target, x, y, w, h)).await.map_err(|e| e.to_string())?
+}
+
 /// Hides the map (never touches focus: forcing it caused a focus ping-pong and flicker).
 #[tauri::command]
-fn map_hide(app: AppHandle) {
-    if let Some(wv) = app.get_webview("map") {
-        let _ = wv.set_position(tauri::PhysicalPosition::new(-10000, -10000));
-        let _ = wv.hide();
-        set_webview_visible(&wv, false);
-    }
+async fn map_hide(app: AppHandle) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        let _g = MAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(wv) = app.get_webview("map") {
+            let _ = wv.set_position(tauri::PhysicalPosition::new(-10000, -10000));
+            let _ = wv.hide();
+            set_webview_visible(&wv, false);
+        }
+    })
+    .await;
 }
 
 // ---------- Downloads ----------

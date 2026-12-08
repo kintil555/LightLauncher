@@ -33,15 +33,31 @@ function url(): string {
   return `https://wkd.gg/minecraft/world-explorer/?latest=release#${frag.join("&")}`;
 }
 
+// Calls are serialised: a resize burst used to fire many overlapping map_show calls at the native side.
+let running = false;
+let again = false;
 async function place() {
-  const el = area.value;
-  if (!alive || !el || hidden.value) return;
-  const r = el.getBoundingClientRect();
+  if (running) {
+    again = true;
+    return;
+  }
+  running = true;
   try {
-    await mapShow(url(), r.left, r.top, r.width, r.height);
-    if (!alive || hidden.value) await mapHide();
-  } catch (e) {
-    error.value = String(e);
+    do {
+      again = false;
+      const el = area.value;
+      if (!alive || !el || hidden.value) break;
+      const r = el.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) break;
+      try {
+        await mapShow(url(), r.left, r.top, r.width, r.height);
+        if (!alive || hidden.value) await mapHide();
+      } catch (e) {
+        error.value = String(e);
+      }
+    } while (again);
+  } finally {
+    running = false;
   }
 }
 
