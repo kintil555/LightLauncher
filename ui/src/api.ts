@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onMounted, onUnmounted } from "vue";
+import { isHidden, onIdle } from "./lib/activity";
 
 export interface Hit {
   id: string;
@@ -74,15 +75,21 @@ export const saveSettings = (s: Settings) => invoke<void>("save_settings", { s }
 /** Calls `fn` on mount and whenever the backend emits `progress` (throttled to 10/s by the shell). */
 export function onProgress(fn: () => void) {
   let off: (() => void) | undefined;
+  let offIdle: (() => void) | undefined;
   let alive = true;
+  // minimized: a running game fires this ~10×/s and every handler re-reads instances, downloads…
+  // over IPC. Remember that something changed and refresh once when the window is back.
+  let missed = false;
+  const run = () => { if (isHidden()) missed = true; else fn(); };
   onMounted(async () => {
     fn();
-    const un = await listen("progress", fn);
+    offIdle = onIdle(() => { if (!isHidden() && missed) { missed = false; fn(); } });
+    const un = await listen("progress", run);
     // unmounted while `listen` was pending: drop it now, or the listener (and the component it holds) leaks
     if (alive) off = un;
     else un();
   });
-  onUnmounted(() => { alive = false; off?.(); });
+  onUnmounted(() => { alive = false; off?.(); offIdle?.(); });
 }
 
 export interface GalleryImage { url: string; title: string; desc: string }

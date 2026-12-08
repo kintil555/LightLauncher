@@ -34,19 +34,27 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 }
 
 /// Core -> UI callback: emits `progress`, at most one event per 100 ms (the last call in a burst is never lost).
+/// One long-lived thread per notifier: a running game logs constantly, and the old version spawned a fresh
+/// OS thread for every 100 ms burst (~10 threads/s for as long as the game ran).
 fn notifier(app: &AppHandle) -> Notify {
     let app = app.clone();
     let pending = Arc::new(AtomicBool::new(false));
-    Notify::new(move || {
-        if pending.swap(true, Ordering::SeqCst) {
-            return;
-        }
-        let (app, pending) = (app.clone(), pending.clone());
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
-            pending.store(false, Ordering::SeqCst);
-            let _ = app.emit("progress", ());
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    {
+        let pending = pending.clone();
+        let _ = std::thread::Builder::new().name("progress".into()).spawn(move || {
+            // ends when the last Notify clone (and with it `tx`) is dropped
+            while rx.recv().is_ok() {
+                std::thread::sleep(Duration::from_millis(100));
+                pending.store(false, Ordering::SeqCst);
+                let _ = app.emit("progress", ());
+            }
         });
+    }
+    Notify::new(move || {
+        if !pending.swap(true, Ordering::SeqCst) {
+            let _ = tx.send(());
+        }
     })
 }
 
@@ -1039,8 +1047,18 @@ fn set_webview_visible<R: tauri::Runtime>(webview: &tauri::Webview<R>, visible: 
     let _ = webview.with_webview(move |wv| {
         #[cfg(windows)]
         {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL};
+            use windows_core::Interface;
             let controller = wv.controller();
             unsafe { controller.SetIsVisible(visible) }.ok();
+            // hidden: let WebView2 trim its renderer (caches, GPU memory) — what Edge does for background tabs.
+            // Needs WebView2 runtime 114+; older runtimes simply don't have the interface.
+            let level = if visible { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW };
+            if let Ok(core) = unsafe { controller.CoreWebView2() } {
+                if let Ok(c19) = core.cast::<ICoreWebView2_19>() {
+                    let _ = unsafe { c19.SetMemoryUsageTargetLevel(level) };
+                }
+            }
         }
         #[cfg(not(windows))]
         {
