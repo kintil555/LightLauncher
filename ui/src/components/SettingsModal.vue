@@ -3,7 +3,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import {
   appVersion, defaultRoot, deletePaths, locations, migrateData, migrationState, migrationTarget, openPath, pathExists, pickFile, pickFolder,
-  saveCurseforgeKey, saveSettings, scanStorage, testJava, downloads, type Locations, type Mig, type Usage, type UsageItem,
+  saveSettings, scanStorage, testJava, downloads, type Locations, type Mig, type Usage, type UsageItem,
 } from "../api";
 import { app, refreshApp } from "../app";
 import { fmtBytes } from "../lib/format";
@@ -127,7 +127,6 @@ const defRoot = ref("");
 const mig = ref<Mig | null>(null);
 const target = ref<{ path: string; error: string | null } | null>(null);
 const deleteOld = ref(true);
-const cfKey = ref("");
 let timer: number | undefined;
 const rows = computed(() => {
   const root = loc.value?.data ?? "";
@@ -171,11 +170,6 @@ function poll() {
     await refreshApp();
     await scan();
   }, 300);
-}
-async function saveKey() {
-  await saveCurseforgeKey(cfKey.value);
-  loc.value = await locations();
-  cfKey.value = "";
 }
 const migPct = computed(() => (mig.value && mig.value.total > 0 ? Math.round((mig.value.done / mig.value.total) * 100) : 0));
 
@@ -312,10 +306,6 @@ onUnmounted(() => {
                     </template>
                   </template>
                 </template>
-              </section>
-              <section>
-                <h4>CurseForge API key</h4><p class="muted">{{ loc.curseforge_key_set ? "A key is set." : "No key set: CurseForge results are off." }}</p>
-                <div class="row"><input v-model="cfKey" class="inp grow" type="password" placeholder="Paste a key to replace" /><button class="btn" :disabled="!cfKey" @click="saveKey">Save</button></div>
               </section>
             </template>
           </div>

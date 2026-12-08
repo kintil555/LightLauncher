@@ -2,8 +2,10 @@
 import Icon from "../components/Icon.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { curseforgeAvailable, importModpack, installContent, pickFile, prefetchProject, searchProjects, type Hit } from "../api";
+import { curseforgeAvailable, importModpack, installContent, pickFile, prefetchProject, searchProjects, type Filters, type Hit } from "../api";
 import { app } from "../app";
+import CategoryFilter from "../components/CategoryFilter.vue";
+import { noFilters } from "../lib/filters";
 import InstallPick from "../components/InstallPick.vue";
 import PackPick from "../components/PackPick.vue";
 import Select from "../components/Select.vue";
@@ -16,6 +18,8 @@ const types: [string, string][] = [["mod", "Mods"], ["resourcepack", "Resource p
 const ptype = ref("mod");
 const q = ref("");
 const hits = ref<Hit[]>([]);
+const filters = ref<Filters>(noFilters());
+let seq = 0; // only the newest search may update the list
 const page = ref(0);
 const busy = ref(false);
 const error = ref("");
@@ -42,9 +46,16 @@ onMounted(async () => {
   cf.value = await curseforgeAvailable();
   await run();
 });
-watch([ptype, target], () => void run());
+watch([ptype, target, filters], () => void run());
+/** Categories differ per content type, so switching type clears them (sort order stays). */
+function setType(t: string) {
+  if (t === ptype.value) return;
+  ptype.value = t;
+  filters.value = { ...noFilters(), sort: filters.value.sort };
+}
 
 async function run() {
+  const mine = ++seq;
   busy.value = true;
   error.value = "";
   page.value = 0;
@@ -52,11 +63,15 @@ async function run() {
     const i = inst.value;
     const isMod = ptype.value === "mod";
     const loaders = i && isMod && i.loader !== "vanilla" ? [i.loader] : [];
-    hits.value = await searchProjects(q.value, ptype.value, i && ptype.value !== "modpack" ? i.version : null, loaders);
+    const found = await searchProjects(q.value, ptype.value, i && ptype.value !== "modpack" ? i.version : null, loaders, filters.value);
+    if (mine === seq) hits.value = found;
   } catch (e) {
-    error.value = String(e);
+    if (mine === seq) {
+      hits.value = [];
+      error.value = String(e);
+    }
   } finally {
-    busy.value = false;
+    if (mine === seq) busy.value = false;
   }
 }
 
@@ -91,7 +106,7 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
     <div class="row head"><h2 class="grow">Discover</h2></div>
     <p v-if="inst" class="ok">Installing into {{ inst.name }} • {{ loaderLabel(inst.loader) }} {{ inst.version }} <button class="btn" @click="target = ''"><Icon n="close" :size="14" />Any instance</button></p>
     <div class="tabs-row">
-      <button v-for="t in types" :key="t[0]" class="chip" :class="{ on: ptype === t[0] }" @click="ptype = t[0]">{{ t[1] }}</button>
+      <button v-for="t in types" :key="t[0]" class="chip" :class="{ on: ptype === t[0] }" @click="setType(t[0])">{{ t[1] }}</button>
       <span class="grow" />
       <Select v-model="target" :options="[{ value: '', label: 'Any version' }, ...app.instances.map((i) => ({ value: i.id, label: `${i.name} (${i.version} · ${loaderLabel(i.loader)})` }))]" />
     </div>
@@ -100,11 +115,12 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
       <button class="btn accent" type="submit" :disabled="busy">Search</button>
       <button v-if="ptype === 'modpack'" class="btn" type="button" @click="importFile"><Icon n="download" :size="16" />Import .mrpack / CurseForge .zip</button>
     </form>
+    <CategoryFilter v-model="filters" :ptype="ptype" />
     <p v-if="!cf" class="muted small">CurseForge is off (no API key configured); showing Modrinth only.</p>
     <p v-if="error" class="err">{{ error }}</p>
     <p v-if="note" class="ok">{{ note }}</p>
     <p v-if="busy" class="muted">Searching…</p>
-    <p v-else-if="!hits.length && !error" class="muted">Nothing found for this version and loader.</p>
+    <p v-else-if="!hits.length && !error" class="muted">Nothing found for these filters.</p>
     <div v-if="hits.length" class="row pager">
       <button class="btn" :disabled="page === 0" @click="page--"><Icon n="back" :size="14" />Prev</button>
       <button v-for="n in nums" :key="n" class="chip" :class="{ on: n === page }" @click="page = n">{{ n + 1 }}</button>

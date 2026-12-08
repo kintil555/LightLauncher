@@ -29,8 +29,11 @@ export interface Download { id: number; label: string; done: number; total: numb
 export interface Settings { java_path: string; accent: [number, number, number] | null; glass: boolean; dock: number }
 export type Folder = "mods" | "resourcepacks" | "shaderpacks" | "datapacks" | "saves";
 
-export const searchProjects = (q: string, ptype: string, mc: string | null, loaders: string[]) =>
-  invoke<Hit[]>("search_projects", { q, ptype, mc, loaders });
+export interface Filters { include: string[]; exclude: string[]; any: string[]; client: boolean; server: boolean; openSource: boolean; sort: string }
+export interface Category { icon: string; name: string; project_type: string; header: string }
+export const searchProjects = (q: string, ptype: string, mc: string | null, loaders: string[], filters: Filters) =>
+  invoke<Hit[]>("search_projects", { q, ptype, mc, loaders, filters });
+export const searchCategories = () => invoke<Category[]>("search_categories");
 
 export const gameVersions = () => invoke<VersionEntry[]>("game_versions");
 export const loaderList = () => invoke<[string, string][]>("loader_list");
@@ -135,14 +138,13 @@ export interface Usage {
   orphans: UsageItem[]; runtimes: UsageItem[];
 }
 export interface Mig { running: boolean; stage: string; done: number; total: number; result: { Ok: string } | { Err: string } | null }
-export interface Locations { data: string; config: string; client_id_from_env: boolean; curseforge_key_set: boolean }
+export interface Locations { data: string; config: string; client_id_from_env: boolean }
 export const scanStorage = () => invoke<Usage>("scan_storage");
 export const deletePaths = (paths: string[]) => invoke<number>("delete_paths", { paths });
 export const testJava = (path: string) => invoke<string>("test_java", { path });
 export const migrateData = (dst: string, deleteOld: boolean) => invoke<void>("migrate_data", { dst, deleteOld });
 export const migrationState = () => invoke<Mig>("migration_state");
 export const locations = () => invoke<Locations>("locations");
-export const saveCurseforgeKey = (key: string) => invoke<void>("save_curseforge_key", { key });
 export const openPath = (path: string) => invoke<void>("open_path", { path });
 export const pickFile = (name: string, exts: string[]) => invoke<string | null>("pick_file", { name, exts });
 export const pickFolder = () => invoke<string | null>("pick_folder");

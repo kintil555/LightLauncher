@@ -20,10 +20,13 @@ fn norm(s: &str) -> String {
 
 /// Searches both sources in parallel. CurseForge is skipped without an API key; a failing source
 /// only matters when the other one returned nothing. Modrinth wins duplicates (same title).
-pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec<Hit>, String> {
+/// Category filters and the other sort orders are Modrinth-only, so CurseForge is left out then.
+pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str], filters: &modrinth::Filters) -> Result<Vec<Hit>, String> {
+    let by_downloads = filters.index() == "downloads";
+    let use_cf = !filters.restricts() && matches!(filters.index(), "relevance" | "downloads");
     let (m, c) = std::thread::scope(|s| {
-        let cf = s.spawn(|| curseforge::available().then(|| curseforge::search(q, ptype, mc, loaders)));
-        let m = modrinth::search(q, ptype, mc, loaders);
+        let cf = s.spawn(|| (use_cf && curseforge::available()).then(|| curseforge::search(q, ptype, mc, loaders, by_downloads)));
+        let m = modrinth::search(q, ptype, mc, loaders, filters);
         (m, cf.join().unwrap_or(None))
     });
     let mut hits: Vec<Hit> = Vec::new();
@@ -50,6 +53,9 @@ pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Resul
         }
     }
     hits.sort_by(|a, b| b.downloads.cmp(&a.downloads));
+    if by_downloads {
+        hits.sort_by_key(|h| std::cmp::Reverse(h.downloads));
+    }
     Ok(hits)
 }
 

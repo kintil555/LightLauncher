@@ -71,8 +71,79 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
+/// Search filters, with the same meaning as on Modrinth.
+#[derive(Clone, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Filters {
+    /// Categories a project must all have.
+    pub include: Vec<String>,
+    /// Categories a project must not have.
+    pub exclude: Vec<String>,
+    /// Categories of which one is enough (resource pack resolutions).
+    pub any: Vec<String>,
+    pub client: bool,
+    pub server: bool,
+    pub open_source: bool,
+    /// relevance (default), downloads, follows, newest, updated
+    pub sort: String,
+}
+
+impl Filters {
+    /// True when results are narrowed by something only Modrinth understands.
+    pub fn restricts(&self) -> bool {
+        !(self.include.is_empty() && self.exclude.is_empty() && self.any.is_empty()) || self.client || self.server || self.open_source
+    }
+
+    pub fn index(&self) -> &str {
+        match self.sort.as_str() {
+            s @ ("downloads" | "follows" | "newest" | "updated") => s,
+            _ => "relevance",
+        }
+    }
+
+    /// Appends the facet groups: groups are ANDed, entries inside a group are ORed.
+    fn facets(&self, out: &mut Vec<Vec<String>>) {
+        out.extend(self.include.iter().map(|c| vec![format!("categories:{c}")]));
+        out.extend(self.exclude.iter().map(|c| vec![format!("categories!={c}")]));
+        if !self.any.is_empty() {
+            out.push(self.any.iter().map(|c| format!("categories:{c}")).collect());
+        }
+        let env: &[&str] = match (self.client, self.server) {
+            (true, true) => &["client_only_server_optional", "server_only_client_optional", "client_and_server", "client_or_server", "client_or_server_prefers_both"],
+            (true, false) => &["client_only", "client_only_server_optional", "client_or_server_prefers_both", "client_or_server"],
+            (false, true) => &["server_only", "dedicated_server_only", "server_only_client_optional", "client_or_server_prefers_both", "client_or_server"],
+            (false, false) => &[],
+        };
+        if !env.is_empty() {
+            out.push(env.iter().map(|e| format!("environment:{e}")).collect());
+        }
+        if self.open_source {
+            out.push(vec!["open_source:true".into()]);
+        }
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Category {
+    /// Inline SVG markup.
+    pub icon: String,
+    pub name: String,
+    pub project_type: String,
+    pub header: String,
+}
+
+/// Modrinth's category list, fetched once per session.
+pub fn categories() -> Result<Vec<Category>, String> {
+    static CACHE: std::sync::OnceLock<Vec<Category>> = std::sync::OnceLock::new();
+    if let Some(c) = CACHE.get() {
+        return Ok(c.clone());
+    }
+    let list: Vec<Category> = serde_json::from_value(get("/tag/category", &[])?).map_err(|e| e.to_string())?;
+    Ok(CACHE.get_or_init(|| list).clone())
+}
+
 /// Search by project type; `mc` / `loaders` narrow results to an instance.
-pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec<Hit>, String> {
+pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str], filters: &Filters) -> Result<Vec<Hit>, String> {
     let mut facets = vec![vec![format!("project_type:{ptype}")]];
     if let Some(mc) = mc {
         facets.push(vec![format!("versions:{mc}")]);
@@ -80,8 +151,9 @@ pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Resul
     if !loaders.is_empty() {
         facets.push(loaders.iter().map(|l| format!("categories:{l}")).collect());
     }
+    filters.facets(&mut facets);
     let facets = serde_json::to_string(&facets).map_err(|e| e.to_string())?;
-    let v = get("/search", &[("query", q), ("limit", "24"), ("facets", &facets)])?;
+    let v = get("/search", &[("query", q), ("limit", "24"), ("index", filters.index()), ("facets", &facets)])?;
     let hits = v["hits"].as_array().ok_or("bad response")?;
     Ok(hits
         .iter()
@@ -397,5 +469,27 @@ mod tests {
         assert!(p.deps[0].required && !p.deps[1].required);
         let list = vec![p.clone()];
         assert_eq!(pick(&list).unwrap().id, "v1");
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::Filters;
+
+    #[test]
+    fn facet_groups() {
+        let f: Filters = serde_json::from_str(r#"{"include":["magic","food"],"exclude":["library"],"any":["16x","32x"],"client":true,"openSource":true,"sort":"newest"}"#).unwrap();
+        let mut out = Vec::new();
+        f.facets(&mut out);
+        assert_eq!(out[0], ["categories:magic"]);
+        assert_eq!(out[1], ["categories:food"]);
+        assert_eq!(out[2], ["categories!=library"]);
+        assert_eq!(out[3], ["categories:16x", "categories:32x"]);
+        assert!(out[4].contains(&"environment:client_only".to_string()));
+        assert_eq!(out[5], ["open_source:true"]);
+        assert!(f.restricts());
+        assert_eq!(f.index(), "newest");
+        assert!(!Filters::default().restricts());
+        assert_eq!(Filters::default().index(), "relevance");
     }
 }

@@ -71,12 +71,17 @@ async fn find_entry(state: &AppState, version: &str) -> Result<mojang::VersionEn
 // ---------- Modrinth ----------
 
 #[tauri::command]
-async fn search_projects(q: String, ptype: String, mc: Option<String>, loaders: Vec<String>) -> Result<Vec<modrinth::Hit>, String> {
+async fn search_projects(q: String, ptype: String, mc: Option<String>, loaders: Vec<String>, filters: Option<modrinth::Filters>) -> Result<Vec<modrinth::Hit>, String> {
     blocking(move || {
         let l: Vec<&str> = loaders.iter().map(String::as_str).collect();
-        hub::search(&q, &ptype, mc.as_deref(), &l)
+        hub::search(&q, &ptype, mc.as_deref(), &l, &filters.unwrap_or_default())
     })
     .await
+}
+
+#[tauri::command]
+async fn search_categories() -> Result<Vec<modrinth::Category>, String> {
+    blocking(modrinth::categories).await
 }
 
 /// Project page data, cached for the session (re-opening a mod is instant). Capped like every cache here.
@@ -636,7 +641,6 @@ struct Locations {
     data: String,
     config: String,
     client_id_from_env: bool,
-    curseforge_key_set: bool,
 }
 
 #[tauri::command(async)]
@@ -645,13 +649,7 @@ fn locations() -> Locations {
         data: store::root().to_string_lossy().to_string(),
         config: config::user_path().to_string_lossy().to_string(),
         client_id_from_env: store::client_id_from_env(),
-        curseforge_key_set: !store::curseforge_key().is_empty(),
     }
-}
-
-#[tauri::command(async)]
-fn save_curseforge_key(key: String) {
-    store::save_curseforge_key(key.trim());
 }
 
 #[tauri::command(async)]
@@ -1200,6 +1198,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             search_projects,
+            search_categories,
             show_window,
             project_info,
             prefetch_project,
@@ -1252,7 +1251,6 @@ pub fn run() {
             migrate_data,
             migration_state,
             locations,
-            save_curseforge_key,
             open_path,
             pick_file,
             pick_folder,

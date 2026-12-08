@@ -89,14 +89,14 @@ fn parse_hit(h: &Value, ptype: &str) -> Option<Hit> {
     })
 }
 
-pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str]) -> Result<Vec<Hit>, String> {
+pub fn search(q: &str, ptype: &str, mc: Option<&str>, loaders: &[&str], by_downloads: bool) -> Result<Vec<Hit>, String> {
     let mut out: Vec<Hit> = Vec::new();
     for lt in loader_types(loaders) {
         let mut query = vec![
             ("gameId", GAME),
             ("classId", class_id(ptype)),
             ("searchFilter", q),
-            ("sortField", "2"),
+            ("sortField", if by_downloads { "6" } else { "2" }),
             ("sortOrder", "desc"),
             ("pageSize", "24"),
         ];
