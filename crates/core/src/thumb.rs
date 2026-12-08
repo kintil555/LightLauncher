@@ -43,40 +43,51 @@ fn label(w: &nbt::WorldInfo) -> String {
     }
 }
 
-/// `None` when the instance has no world yet.
-pub fn render(instance_dir: &Path, instance_version: &str) -> Option<Thumb> {
-    let w = nbt::instance_worlds(instance_dir).into_iter().next()?;
-    let mut out = Thumb { stamp: w.last_played, label: label(&w), width: W, height: H, rgb: String::new() };
-    let Some(seed) = w.seed else { return Some(out) };
+/// Top-down biome map of a world, `width * height * 3` RGB bytes.
+pub struct WorldMap {
+    pub rgb: Vec<u8>,
+    /// World spawn, set when the map is centred on it (no player position saved).
+    pub spawn: Option<(i32, i32)>,
+}
+
+/// Biome map centred on the player (or spawn). `None` when the world has no readable seed.
+pub fn world_map(w: &nbt::WorldInfo, instance_version: &str, width: usize, height: usize) -> Option<WorldMap> {
+    let seed = w.seed?;
     let mc = seedgen::mc_for(w.version.as_deref().unwrap_or(instance_version));
     let (pos, dim) = w.player.map(|(p, d)| ((p[0], p[2]), d)).unwrap_or(((0.0, 0.0), 0));
-    let Some(g) = seedgen::Gen::new(mc, seed, dim) else { return Some(out) };
-    let (cx, cz) = if w.player.is_none() && dim == 0 {
-        let s = g.spawn();
-        out.label = format!("{} • spawn {}, {}", w.name, s.0, s.1);
-        (f64::from(s.0), f64::from(s.1))
-    } else {
-        pos
-    };
-    let x = (cx / f64::from(SCALE)).floor() as i32 - W as i32 / 2;
-    let z = (cz / f64::from(SCALE)).floor() as i32 - H as i32 / 2;
-    let Some(ids) = g.biomes(SCALE, x, z, W as i32, H as i32) else { return Some(out) };
+    let g = seedgen::Gen::new(mc, seed, dim)?;
+    let spawn = (w.player.is_none() && dim == 0).then(|| g.spawn());
+    let (cx, cz) = spawn.map(|s| (f64::from(s.0), f64::from(s.1))).unwrap_or(pos);
+    let x = (cx / f64::from(SCALE)).floor() as i32 - width as i32 / 2;
+    let z = (cz / f64::from(SCALE)).floor() as i32 - height as i32 / 2;
+    let ids = g.biomes(SCALE, x, z, width as i32, height as i32)?;
     // light hill shading where the version has a height model
-    let heights = if dim == 0 && seedgen::has_heights(mc) { g.heights(x, z, W as i32, H as i32) } else { None };
-    let mut rgb = Vec::with_capacity(W * H * 3);
-    for j in 0..H {
-        for i in 0..W {
-            let mut c = seedgen::biome_rgb(ids[j * W + i]);
+    let heights = if dim == 0 && seedgen::has_heights(mc) { g.heights(x, z, width as i32, height as i32) } else { None };
+    let mut rgb = Vec::with_capacity(width * height * 3);
+    for j in 0..height {
+        for i in 0..width {
+            let mut c = seedgen::biome_rgb(ids[j * width + i]);
             if let Some(h) = &heights {
-                let at = |i: usize, j: usize| h[j.min(H - 1) * W + i.min(W - 1)].max(SEA);
+                let at = |i: usize, j: usize| h[j.min(height - 1) * width + i.min(width - 1)].max(SEA);
                 let d = at(i, j) - at(i + 1, j + 1);
                 c = shade(c, (1.0 + d * 0.05).clamp(0.7, 1.25));
             }
             rgb.extend_from_slice(&c);
         }
     }
+    Some(WorldMap { rgb, spawn })
+}
+
+/// `None` when the instance has no world yet.
+pub fn render(instance_dir: &Path, instance_version: &str) -> Option<Thumb> {
+    let w = nbt::instance_worlds(instance_dir).into_iter().next()?;
+    let mut out = Thumb { stamp: w.last_played, label: label(&w), width: W, height: H, rgb: String::new() };
+    let Some(map) = world_map(&w, instance_version, W, H) else { return Some(out) };
+    if let Some(s) = map.spawn {
+        out.label = format!("{} • spawn {}, {}", w.name, s.0, s.1);
+    }
     use base64::Engine;
-    out.rgb = base64::engine::general_purpose::STANDARD.encode(rgb);
+    out.rgb = base64::engine::general_purpose::STANDARD.encode(map.rgb);
     Some(out)
 }
 

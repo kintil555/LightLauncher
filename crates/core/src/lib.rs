@@ -22,5 +22,6 @@ pub mod skins;
 pub mod store;
 pub mod thumb;
 pub mod updater;
+pub mod worldcard;
 
 pub use notify::Notify;

@@ -1,7 +1,7 @@
 //! Tauri shell. Every command is a thin wrapper over `emeraldlauncher-core`; blocking work runs on
 //! Tauri's async runtime threads (`async` commands + `spawn_blocking`) so the UI never freezes.
 //! Long jobs (downloads, launch) run on core threads and report through the `progress` event.
-use emeraldlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, settings, skins, store, thumb, updater, Notify};
+use emeraldlauncher_core::{jarmeta, nbt, appdata, auth, config, content, curseforge, hub, launch, loader, modpack, modrinth, mojang, settings, skins, store, thumb, updater, worldcard, Notify};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -879,6 +879,8 @@ async fn pick_files(name: String, exts: Vec<String>) -> Vec<String> {
 
 #[derive(Serialize)]
 struct WorldOut {
+    /// directory name under `saves/` (the display name may differ or repeat)
+    folder: String,
     name: String,
     /// string: seeds exceed JS safe integers
     seed: Option<String>,
@@ -891,8 +893,26 @@ struct WorldOut {
 fn instance_worlds(id: String) -> Vec<WorldOut> {
     nbt::instance_worlds(&store::instance_dir(&id))
         .into_iter()
-        .map(|w| WorldOut { name: w.name, seed: w.seed.map(|s| s.to_string()), version: w.version, last_played: w.last_played, player: w.player })
+        .map(|w| WorldOut { folder: w.folder.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), name: w.name, seed: w.seed.map(|s| s.to_string()), version: w.version, last_played: w.last_played, player: w.player })
         .collect()
+}
+
+/// Asks where to save, then writes the world as a WorldCard PNG. `None` when the dialog is cancelled.
+#[tauri::command]
+async fn export_world(state: State<'_, AppState>, id: String, folder: String) -> Result<Option<String>, String> {
+    if state.running.lock().unwrap().contains_key(&id) {
+        return Err("Stop the instance before exporting a world".into());
+    }
+    let world = content_path(&id, "saves", &folder)?;
+    let version = store::load().into_iter().find(|i| i.id == id).map(|i| i.version).unwrap_or_default();
+    blocking(move || {
+        let Some(dest) = rfd::FileDialog::new().add_filter("WorldCard PNG", &["png"]).set_file_name(format!("{folder}.png")).save_file() else {
+            return Ok(None);
+        };
+        worldcard::export(&world, &version, &dest)?;
+        Ok(Some(dest.to_string_lossy().into_owned()))
+    })
+    .await
 }
 
 /// Fills the site's own seed form from the URL fragment (`#lbseed=..&lbver=..`); the seed form cannot be reached from the app page.
@@ -1249,6 +1269,7 @@ pub fn run() {
             content_delete,
             read_file_b64,
             instance_worlds,
+            export_world,
             instance_info,
             content_meta,
             resolve_installed,

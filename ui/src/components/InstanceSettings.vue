@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { deleteInstance, duplicateInstance, instanceInfo, openInstanceFolder, openPath, pickFile, reinstallInstance, testJava, updateInstance, type InstInfo, type Instance } from "../api";
+import { deleteInstance, duplicateInstance, exportWorld, instanceInfo, instanceWorlds, openInstanceFolder, openPath, pickFile, reinstallInstance, testJava, updateInstance, type InstInfo, type Instance, type World } from "../api";
 import { refreshApp } from "../app";
 import { loaderIcon, loaderLabel } from "../lib/format";
 import { useLoaderPick } from "../lib/loaderPick";
@@ -12,7 +12,7 @@ const props = defineProps<{ inst: Instance; running: boolean }>();
 const emit = defineEmits<{ close: []; duplicated: [id: string]; deleted: [] }>();
 
 // Modrinth App layout: sidebar of sections, content on the right.
-const TABS: [string, string][] = [["General", "info"], ["Installation", "wrench"], ["Window", "window"], ["Java and memory", "coffee"], ["Launch hooks", "code"]];
+const TABS: [string, string][] = [["General", "info"], ["Installation", "wrench"], ["Window", "window"], ["Java and memory", "coffee"], ["Launch hooks", "code"], ["Worlds", "map"]];
 const tab = ref(0);
 const f = reactive<Instance>({ ...props.inst });
 const armed = ref(false);
@@ -39,6 +39,20 @@ async function install(change: boolean) {
 }
 const openMods = () => info.value && openPath(`${info.value.dir}${info.value.dir.includes("\\") ? "\\" : "/"}mods`);
 const kindLabel = (k: string) => ({ release: "Release", snapshot: "Snapshot", old_beta: "Beta", old_alpha: "Alpha" } as Record<string, string>)[k] ?? k;
+
+// ---- Worlds: export as WorldCard PNG ----
+const worlds = ref<World[] | null>(null);
+const exporting = ref("");
+onMounted(() => void run(async () => (worlds.value = await instanceWorlds(props.inst.id))));
+async function exportCard(w: World) {
+  exporting.value = w.folder;
+  msg.value = "";
+  await run(async () => {
+    const path = await exportWorld(f.id, w.folder);
+    if (path) msg.value = `Saved: ${path}`;
+  });
+  exporting.value = "";
+}
 
 async function run(fn: () => Promise<unknown>) {
   err.value = "";
@@ -169,7 +183,7 @@ async function del() {
         <textarea v-model="f.env_vars as string" class="inp" rows="3" placeholder="KEY=VALUE" @blur="save" />
       </template>
 
-      <template v-else>
+      <template v-else-if="tab === 4">
         <h4>Pre-launch</h4><p class="hint">Runs before the game starts. If it fails, the launch is cancelled.</p>
         <input v-model="f.pre_launch as string" class="inp" placeholder="echo starting" @blur="save" />
         <h4>Wrapper</h4><p class="hint">Command the java command is wrapped in, e.g. gamemoderun.</p>
@@ -177,6 +191,22 @@ async function del() {
         <h4>Post-exit</h4><p class="hint">Runs after the game closes.</p>
         <input v-model="f.post_exit as string" class="inp" placeholder="echo done" @blur="save" />
         <p class="hint">Hooks run in the instance folder with INST_ID, INST_NAME, INST_DIR and INST_MC_VER set.</p>
+      </template>
+
+      <template v-else>
+        <h4>Export world</h4>
+        <p class="hint">Saves a world as a PNG picture that is also a ZIP. Rename it to .zip and extract it to get the world folder.</p>
+        <p class="hint">Share it as a file or document: apps that re-compress photos remove the world.</p>
+        <p v-if="worlds && !worlds.length" class="hint">No worlds yet.</p>
+        <div v-for="w in worlds ?? []" :key="w.folder" class="card row cur">
+          <div class="grow">
+            <div>{{ w.name }}</div>
+            <div class="hint">{{ w.folder }}<template v-if="w.version">  •  {{ w.version }}</template></div>
+          </div>
+          <button class="btn" :disabled="running || exporting !== ''" @click="exportCard(w)"><Icon n="download" :size="16" />{{ exporting === w.folder ? "Exporting…" : "Export PNG" }}</button>
+        </div>
+        <p v-if="msg" class="ok hint">{{ msg }}</p>
+        <p v-if="running" class="hint">Stop the instance to export a world.</p>
       </template>
     </div>
     </div>

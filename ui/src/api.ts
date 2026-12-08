@@ -167,8 +167,9 @@ export const contentToggle = (id: string, folder: Folder, name: string) => invok
 export const contentDelete = (id: string, folder: Folder, name: string) => invoke<void>("content_delete", { id, folder, name });
 
 // ---------- seed map ----------
-export interface World { name: string; seed: string | null; version: string | null; last_played: number; player: [[number, number, number], number] | null }
+export interface World { folder: string; name: string; seed: string | null; version: string | null; last_played: number; player: [[number, number, number], number] | null }
 export const instanceWorlds = (id: string) => invoke<World[]>("instance_worlds", { id });
+export const exportWorld = (id: string, folder: string) => invoke<string | null>("export_world", { id, folder });
 export const mapShow = (url: string, x: number, y: number, w: number, h: number) => invoke<void>("map_show", { url, x, y, w, h });
 export const mapHide = () => invoke<void>("map_hide");
 
