@@ -25,7 +25,7 @@ html.glass [data-lg] {
 html.glass [data-lg="thick"] { background: var(--lg-sheen), rgba(14, 17, 34, .34) !important; }
 html.glass .menu[data-lg] { overflow: auto; box-shadow: 0 18px 44px rgba(4, 6, 18, .45), var(--lg-rim) !important; }
 /* the dock selector must not be a backdrop root itself, or the dropdown inside it could not see the page behind */
-html.glass .floating .sel { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--lg-sheen), rgba(255, 255, 255, .05) !important; box-shadow: 0 10px 26px rgba(4, 6, 18, .34), var(--lg-rim) !important; }
+html.glass .dock .sel { border-color: transparent; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: var(--lg-sheen), rgba(255, 255, 255, .05) !important; box-shadow: 0 10px 26px rgba(4, 6, 18, .34), var(--lg-rim) !important; }
 html.glass .menu .opt.on { background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .06)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 0 0 1px rgba(255, 255, 255, .16); }
 /* scrollable popups would scroll the pseudo away: they use the inset bevel only */
 html.glass [data-lg="thick"]:not(.menu):not(.pop):not(.modal)::after {
@@ -36,14 +36,15 @@ html.glass [data-lg="thick"]:not(.menu):not(.pop):not(.modal)::after {
 }
 html.glass [data-lg="bar"] { background: var(--lg-sheen), rgba(14, 17, 34, .28) !important; border-radius: 0; }
 html.glass header.top[data-lg] { box-shadow: 0 10px 28px rgba(4, 6, 18, .3), inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(255, 255, 255, .22) !important; }
-html.glass .dock.wide[data-lg] { box-shadow: 0 -10px 28px rgba(4, 6, 18, .3), inset 0 1px 0 rgba(255, 255, 255, .5) !important; }
+html.glass .dock.wide { border-top-color: transparent; background: var(--lg-sheen), rgba(14, 17, 34, .28); box-shadow: 0 -10px 28px rgba(4, 6, 18, .3), inset 0 1px 0 rgba(255, 255, 255, .5); }
+html.glass .dock.wide::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; backdrop-filter: blur(18px) saturate(1.8) brightness(1.08); -webkit-backdrop-filter: blur(18px) saturate(1.8) brightness(1.08); }
 /* dock pills: refractive glass that keeps its rim while pressed, hovered, active or with the instance menu open */
-html.glass .floating [data-lg] { background: var(--lg-sheen), rgba(255, 255, 255, .05) !important; box-shadow: 0 10px 26px rgba(4, 6, 18, .34), var(--lg-rim) !important; }
-html.glass .floating .dbtn[data-lg]:hover:not(.on) { box-shadow: 0 12px 30px rgba(4, 6, 18, .38), 0 0 18px color-mix(in srgb, var(--accent) 38%, transparent), var(--lg-rim) !important; }
+html.glass [data-lg="float"]:not(.on) { background: var(--lg-sheen), rgba(255, 255, 255, .05) !important; box-shadow: 0 6px 16px rgba(4, 6, 18, .26), var(--lg-rim-soft), inset 0 0 0 1px rgba(255, 255, 255, .14) !important; }
+html.glass .dock [data-lg="float"]:not(.on) { box-shadow: 0 10px 26px rgba(4, 6, 18, .34), var(--lg-rim) !important; }
+html.glass .dock .dbtn[data-lg]:hover:not(.on) { box-shadow: 0 12px 30px rgba(4, 6, 18, .38), 0 0 18px color-mix(in srgb, var(--accent) 38%, transparent), var(--lg-rim) !important; }
 html.glass [data-lg]:active { filter: brightness(1.12); }
 /* the selected tab sits on the accent pill (.hl): no blur over it, but the rim stays */
-html.glass .floating .dbtn.on[data-lg], html.glass .dbtn.on[data-lg] { background: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 0 0 1px rgba(255, 255, 255, .28) !important; }
-html.glass .wide .dbtn[data-lg] { background: transparent !important; box-shadow: none !important; backdrop-filter: none !important; }
+html.glass .dbtn.on[data-lg] { background: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 0 0 1px rgba(255, 255, 255, .28) !important; }
 html.glass .wide .dbtn.on[data-lg] { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 0 0 1px rgba(255, 255, 255, .28) !important; }
 html.glass .veil { background: rgba(6, 8, 20, .38) !important; }
 

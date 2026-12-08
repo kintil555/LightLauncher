@@ -8,8 +8,8 @@
 // bright arc follows the cursor (--lg-a).
 
 const THICK = ".veil > .modal, .veil > .win, .pop, .notice, .menu"; // refract + rim + tint
-const FLOAT = ".floating .dbtn"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
-const BAR = "header.top, .dock.wide"; // full-bleed bars: sheen + hairlines only, nothing to refract at the window edge
+const FLOAT = ".dock .dbtn, .dock .lbl, .btn:not(.accent):not(.danger), .chip"; // refraction + inset rim, no rim pseudo (reveal.ts owns ::before/::after)
+const BAR = "header.top"; // full-bleed bars: sheen + hairlines only, nothing to refract at the window edge
 const SEL = `${THICK}, ${FLOAT}, ${BAR}`;
 
 const NS = "http://www.w3.org/2000/svg";
@@ -68,8 +68,8 @@ function build(e: Entry) {
   if (w < 24 || h < 24 || w * h > 1_400_000) return;
   const cs = getComputedStyle(el);
   const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, w / 2, h / 2);
-  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 34 : 16, Math.min(w, h) / 2 - 1));
-  const scale = el.matches(THICK) ? 66 : 40; // max sample offset = scale / 2 px
+  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 38 : 18, Math.min(w, h) / 2 - 1));
+  const scale = el.matches(THICK) ? 84 : 46; // max sample offset = scale / 2 px
   const id = e.filter?.id ?? `lg${++uid}`;
   const f = e.filter ?? document.createElementNS(NS, "filter");
   f.id = id;
@@ -83,7 +83,7 @@ function build(e: Entry) {
     ch(1, "r") + ch(0.93, "g") + ch(0.86, "b") +
     `<feBlend in="cr" in2="cg" mode="screen" result="rg"/><feBlend in="rg" in2="cb" mode="screen"/>`;
   if (!e.filter) { ensureHost().appendChild(f); e.filter = f; }
-  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? 7 : 4}px) url(#${id}) saturate(1.9) brightness(1.1) contrast(1.04)`);
+  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? 2.5 : 1}px) url(#${id}) saturate(1.9) brightness(1.1) contrast(1.04)`);
 }
 
 const kind = (el: HTMLElement) => (el.matches(THICK) ? "thick" : el.matches(BAR) ? "bar" : "float");
@@ -112,7 +112,8 @@ function scan() {
     if (!e.el.isConnected) detach(e);
     else if (!e.el.dataset.lg) e.el.dataset.lg = kind(e.el); // something rewrote the attributes: put the marker back
   }
-  for (const el of document.querySelectorAll<HTMLElement>(SEL)) if (!entries.has(el)) attach(el);
+  // controls inside a refractive surface would be backdrop-filter children of a backdrop root: nothing to bend, skip
+  for (const el of document.querySelectorAll<HTMLElement>(SEL)) if (!entries.has(el) && !(el.matches(FLOAT) && el.parentElement?.closest(`${THICK}, ${BAR}`))) attach(el);
 }
 const queueScan = () => { if (!scanRaf) scanRaf = requestAnimationFrame(scan); };
 
