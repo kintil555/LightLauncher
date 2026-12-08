@@ -80,6 +80,45 @@ const openMap = (w: World) => router.push({ name: "seedmap", query: { inst: id.v
 const afterDup = (nid: string) => { setOpen.value = false; router.push(`/instances/${nid}`); };
 const afterDel = () => { setOpen.value = false; router.replace("/instances"); };
 const disabled = (n: string) => n.endsWith(".disabled");
+
+// Multi-select like the Modrinth App: checkboxes, Shift+click selects a range, bulk enable / disable / remove.
+// Keyed by the file name without ".disabled" so toggling a file keeps it selected.
+const base = (n: string) => n.replace(/\.disabled$/, "");
+const selected = ref(new Set<string>());
+let anchor = -1;
+const selRows = computed(() => rows.value.filter((r) => selected.value.has(base(r.file))));
+const allSel = computed(() => rows.value.length > 0 && selRows.value.length === rows.value.length);
+function pick(i: number, e: MouseEvent) {
+  const next = new Set(selected.value);
+  const on = !next.has(base(rows.value[i].file));
+  const [a, b] = e.shiftKey && anchor >= 0 ? [Math.min(anchor, i), Math.max(anchor, i)] : [i, i];
+  for (let k = a; k <= b; k++) {
+    const key = base(rows.value[k].file);
+    if (on) next.add(key);
+    else next.delete(key);
+  }
+  anchor = i;
+  selected.value = next;
+}
+function pickAll() {
+  selected.value = allSel.value ? new Set() : new Set(rows.value.map((r) => base(r.file)));
+  anchor = -1;
+}
+const clearSel = () => { selected.value = new Set(); anchor = -1; };
+watch([tab, sub, id], clearSel);
+// drop selections whose file is gone (removed outside the app)
+watch(rows, (rs) => {
+  const live = new Set(rs.map((r) => base(r.file)));
+  if ([...selected.value].some((k) => !live.has(k))) selected.value = new Set([...selected.value].filter((k) => live.has(k)));
+});
+/** Sequential: every call renames or deletes a file in the same folder. */
+const bulk = (want: "enable" | "disable" | "remove") => run(async () => {
+  for (const r of selRows.value) {
+    if (want === "remove") await contentDelete(id.value, folder.value, r.file);
+    else if ((want === "enable") === disabled(r.file)) await contentToggle(id.value, folder.value, r.file);
+  }
+  if (want === "remove") clearSel();
+});
 const pos = (p: [number, number, number]) => p.map((v) => Math.round(v)).join(", ");
 const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "", w.player ? `Last at ${pos(w.player[0])}` : ""].filter(Boolean).join("  •  ");
 </script>
@@ -109,14 +148,26 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
         <button v-if="inst.modpack_id" class="btn" :disabled="state !== undefined" @click="packOpen = true">Update modpack</button>
         <span class="muted">{{ rows.length }} items</span>
       </div>
+      <div v-if="rows.length" class="row selbar" :class="{ active: selRows.length }">
+        <label class="row chk"><input type="checkbox" :checked="allSel" :indeterminate="selRows.length > 0 && !allSel" @change="pickAll" />
+          <span class="muted">{{ selRows.length ? `${selRows.length} selected` : "Select all" }}</span></label>
+        <template v-if="selRows.length">
+          <span class="grow" />
+          <button class="btn sm" @click="bulk('enable')">Enable</button>
+          <button class="btn sm" @click="bulk('disable')">Disable</button>
+          <button class="btn sm dsoft" @click="bulk('remove')"><Icon n="close" :size="13" />Remove</button>
+          <button class="btn sm" @click="clearSel">Clear</button>
+        </template>
+      </div>
       <div v-if="!rows.length" class="card muted">Nothing installed here. Add files or browse content.</div>
-      <div v-for="r in rows" :key="r.file" class="card crow">
+      <div v-for="(r, i) in rows" :key="r.file" class="card crow" :class="{ sel: selected.has(base(r.file)) }">
+        <input type="checkbox" class="rchk" :checked="selected.has(base(r.file))" :title="'Select (Shift+click for a range)'" @click="pick(i, $event)" />
         <div class="ic"><img v-if="r.icon" :src="r.icon" alt="" /><span v-else>{{ (r.name[0] ?? "?").toUpperCase() }}</span></div>
         <div class="txt" :class="{ off: disabled(r.file) }">
           <div class="t" title="View details" @click="details(r)">{{ r.name }}</div>
           <div class="muted s">{{ r.desc || r.file }}</div>
         </div>
-        <button class="btn sm" :title="disabled(r.file) ? 'Enable' : 'Disable'" @click="run(() => contentToggle(id, folder, r.file))">{{ disabled(r.file) ? "Enable" : "Disable" }}</button>
+        <button class="sw" role="switch" :aria-checked="!disabled(r.file)" :class="{ on: !disabled(r.file) }" :title="disabled(r.file) ? 'Enable' : 'Disable'" @click="run(() => contentToggle(id, folder, r.file))"><i /></button>
         <button class="btn" style="width: 78px" @click="details(r)">Details</button>
         <button class="btn dsoft" style="width: 34px; padding: 0" title="Remove" @click="run(() => contentDelete(id, folder, r.file))"><Icon n="close" :size="15" /></button>
       </div>
@@ -160,5 +211,18 @@ hr { width: 100%; border: 0; border-top: 1px solid var(--card-hover); margin: 4p
 .t { font-size: 15px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .off { opacity: .5; }
+.crow.sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+.rchk { width: 16px; height: 16px; flex: none; margin: 0; cursor: pointer; }
+.selbar { gap: 8px; min-height: 34px; padding: 0 12px; border-radius: 10px; }
+.selbar.active { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.chk { gap: 10px; cursor: pointer; }
+.chk input { width: 16px; height: 16px; margin: 0; cursor: pointer; }
+/* accent toggle switch */
+.sw { position: relative; flex: none; width: 40px; height: 22px; padding: 0; border: 0; border-radius: 11px; cursor: pointer; background: var(--card-hover); transition: background .18s, box-shadow .18s; }
+.sw i { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: transform .18s cubic-bezier(.2,.8,.2,1), background .18s; }
+.sw.on { background: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 40%, transparent); }
+.sw.on i { transform: translateX(18px); background: var(--on-accent); }
+.sw:hover { filter: brightness(1.1); }
+.sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .logs { max-height: 360px; overflow: auto; margin: 0; font: 12px/1.4 ui-monospace, Consolas, monospace; white-space: pre-wrap; color: var(--muted); }
 </style>
