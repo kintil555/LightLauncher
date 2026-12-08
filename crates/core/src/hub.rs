@@ -84,6 +84,9 @@ pub fn version_rows(project: &str) -> Result<Vec<modrinth::VersionRow>, String> 
         Ok(curseforge::versions(project, None, &[])?
             .into_iter()
             .map(|v| modrinth::VersionRow {
+                id: v.id,
+                url: v.url,
+                filename: v.filename,
                 name: v.name,
                 number: v.number,
                 vtype: v.vtype,

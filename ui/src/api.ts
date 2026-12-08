@@ -47,6 +47,10 @@ export const stop = (id: string) => invoke<void>("stop", { id });
 export const runningInstances = () => invoke<Record<string, boolean>>("running_instances");
 export const instanceLogs = (id: string) => invoke<string[]>("instance_logs", { id });
 export const instanceContent = (id: string, folder: Folder) => invoke<string[]>("instance_content", { id, folder });
+export const installContentVersion = (id: string, project: string, version: string, title: string, ptype: string, replace: string | null = null) =>
+  invoke<void>("install_content_version", { id, project, version, title, ptype, replace });
+export interface UpdateItem { file: string; project: string; version: string; name: string; filename: string }
+export const checkUpdates = (id: string, folder: Folder) => invoke<UpdateItem[]>("check_updates", { id, folder });
 export const openInstanceFolder = (id: string) => invoke<void>("open_instance_folder", { id });
 export const installContent = (id: string, project: string, title: string, ptype: string) =>
   invoke<void>("install_content", { id, project, title, ptype });
@@ -181,7 +185,7 @@ export const loginCancel = () => invoke<void>("login_cancel");
 /** loader id -> Minecraft versions it supports (loaders whose metadata could not be fetched are missing) */
 export const loaderSupport = () => invoke<Record<string, string[]>>("loader_support");
 
-export interface VersionRow { name: string; number: string; vtype: string; game_versions: string[]; loaders: string[]; downloads: number; date: string }
+export interface VersionRow { id: string; url: string; filename: string; name: string; number: string; vtype: string; game_versions: string[]; loaders: string[]; downloads: number; date: string }
 export const projectVersionRows = (id: string) => invoke<VersionRow[]>("project_version_rows", { id });
 export const reinstallInstance = (id: string, change?: { version: string; kind: string; loader: string; loaderVersion: string }) =>
   invoke<Instance>("reinstall_instance", { id, version: change?.version ?? null, kind: change?.kind ?? null, loader: change?.loader ?? null, loaderVersion: change?.loaderVersion ?? null });

@@ -132,6 +132,9 @@ pub struct GalleryImage {
 /// One row of the project's version list (read-only overview).
 #[derive(Clone, Default, serde::Serialize)]
 pub struct VersionRow {
+    pub id: String,
+    pub url: String,
+    pub filename: String,
     pub name: String,
     pub number: String,
     pub vtype: String,
@@ -229,6 +232,9 @@ pub fn version_rows(id: &str) -> Result<Vec<VersionRow>, String> {
         .iter()
         .take(200)
         .map(|x| VersionRow {
+            id: x["id"].as_str().unwrap_or("").to_string(),
+            url: primary_file(x).map(|f| f["url"].as_str().unwrap_or("").to_string()).unwrap_or_default(),
+            filename: primary_file(x).map(|f| f["filename"].as_str().unwrap_or("").to_string()).unwrap_or_default(),
             name: x["name"].as_str().unwrap_or("").to_string(),
             number: x["version_number"].as_str().unwrap_or("").to_string(),
             vtype: x["version_type"].as_str().unwrap_or("release").to_string(),
@@ -239,6 +245,36 @@ pub fn version_rows(id: &str) -> Result<Vec<VersionRow>, String> {
         })
         .collect();
     Ok(rows)
+}
+
+/// The primary file of a raw version object (first file when none is flagged).
+fn primary_file(v: &Value) -> Option<&Value> {
+    let files = v["files"].as_array()?;
+    files.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| files.first())
+}
+
+/// Newest compatible version for each file hash (`POST /version_files/update`, the call the Modrinth App uses for
+/// its update check). Hashes Modrinth does not know are simply absent from the result.
+pub fn latest_for_hashes(hashes: &[String], loaders: &[&str], mc: &str) -> Result<std::collections::HashMap<String, Version>, String> {
+    let mut out = std::collections::HashMap::new();
+    if hashes.is_empty() {
+        return Ok(out);
+    }
+    let body = serde_json::json!({ "hashes": hashes, "algorithm": "sha1", "loaders": loaders, "game_versions": [mc] });
+    let resp = agent()
+        .post(&format!("{API}/version_files/update"))
+        .set("User-Agent", UA)
+        .send_json(body)
+        .map_err(|e| e.to_string())?;
+    let v: Value = resp.into_json().map_err(|e| e.to_string())?;
+    if let Some(o) = v.as_object() {
+        for (h, x) in o {
+            if let Some(p) = parse_version(x) {
+                out.insert(h.clone(), p);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Lowercase hex SHA-1 of a file (for Modrinth hash lookup).

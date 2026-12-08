@@ -352,6 +352,26 @@ fn install_content(app: AppHandle, state: State<'_, AppState>, id: String, proje
     Ok(())
 }
 
+/// Installs a chosen version of a project (Versions tab) or, with `replace`, updates an installed file.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+fn install_content_version(app: AppHandle, state: State<'_, AppState>, id: String, project: String, version: String, title: String, ptype: String, replace: Option<String>) -> Result<(), String> {
+    let inst = store::load().into_iter().find(|i| i.id == id).ok_or("Instance not found")?;
+    launch::push_log(&state.logs, &id, format!("Installing {title}…"));
+    content::install_ver(inst, project, Some(version), replace, title, ptype, state.downloads.clone(), notifier(&app), state.logs.clone());
+    Ok(())
+}
+
+/// Update check for one content folder (mods / resourcepacks / shaderpacks) of an instance.
+#[tauri::command]
+async fn check_updates(id: String, folder: String) -> Result<Vec<content::UpdateItem>, String> {
+    blocking(move || {
+        let inst = store::load().into_iter().find(|i| i.id == id).ok_or_else(|| "Instance not found".to_string())?;
+        content::updates(&inst, &folder)
+    })
+    .await
+}
+
 /// Opens an http(s) link in the system browser (description links must never navigate the app webview).
 #[tauri::command(async)]
 fn open_url(url: String) -> Result<(), String> {
@@ -1181,6 +1201,8 @@ pub fn run() {
             clear_finished_downloads,
             curseforge_available,
             install_modpack,
+            install_content_version,
+            check_updates,
             import_modpack,
             account_state,
             login_start,

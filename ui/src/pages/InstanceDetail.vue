@@ -2,8 +2,8 @@
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import {
-  addContent, contentDelete, contentMeta, contentToggle, instanceContent, instanceInfo, instanceLogs, instanceWorlds, listInstances, onProgress,
-  openInstanceFolder, pickFiles, resolveInstalled, play, runningInstances, stop, type ContentMeta, type Folder, type InstInfo, type Instance, type World,
+  addContent, checkUpdates, contentDelete, installContentVersion, contentMeta, contentToggle, instanceContent, instanceInfo, instanceLogs, instanceWorlds, listInstances, onProgress,
+  openInstanceFolder, pickFiles, resolveInstalled, play, runningInstances, stop, type ContentMeta, type Folder, type UpdateItem, type InstInfo, type Instance, type World,
 } from "../api";
 import Icon from "../components/Icon.vue";
 import InstanceSettings from "../components/InstanceSettings.vue";
@@ -119,6 +119,51 @@ const bulk = (want: "enable" | "disable" | "remove") => run(async () => {
   }
   if (want === "remove") clearSel();
 });
+// Updates (same check as the Modrinth App: SHA-1 of every file -> newest compatible version).
+const upd = ref<Record<string, UpdateItem>>({});
+const checking = ref(false);
+const updating = ref(false);
+const updList = computed(() => rows.value.map((r) => upd.value[r.file]).filter((u): u is UpdateItem => !!u));
+let checkSeq = 0;
+async function checkAll() {
+  const my = ++checkSeq;
+  checking.value = true;
+  try {
+    const list = await checkUpdates(id.value, folder.value);
+    if (my === checkSeq) upd.value = Object.fromEntries(list.map((u) => [u.file, u]));
+  } catch (e) {
+    if (my === checkSeq) error.value = String(e);
+  } finally {
+    if (my === checkSeq) checking.value = false;
+  }
+}
+const ptypeOf = () => KINDS[sub.value][2];
+async function applyUpdate(r: ContentMeta, u: UpdateItem) {
+  await installContentVersion(id.value, u.project, u.version, r.name || u.name, ptypeOf(), r.file);
+}
+async function updateOne(r: ContentMeta) {
+  const u = upd.value[r.file];
+  if (!u) return;
+  await run(() => applyUpdate(r, u));
+  const { [r.file]: _gone, ...rest } = upd.value;
+  upd.value = rest;
+}
+async function updateAll() {
+  updating.value = true;
+  await run(async () => {
+    for (const r of rows.value) {
+      const u = upd.value[r.file];
+      if (u) await applyUpdate(r, u);
+    }
+  });
+  upd.value = {};
+  updating.value = false;
+}
+// re-check when the folder / instance changes and after installs finished (progress events refresh `rows`)
+watch([tab, sub, id], () => { upd.value = {}; if (tab.value === "content") void checkAll(); }, { immediate: true });
+const rowKey = computed(() => rows.value.map((r) => r.file).join("|"));
+watch(rowKey, (k, o) => { if (o !== undefined && tab.value === "content" && !updating.value) void checkAll(); });
+
 const pos = (p: [number, number, number]) => p.map((v) => Math.round(v)).join(", ");
 const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "", w.player ? `Last at ${pos(w.player[0])}` : ""].filter(Boolean).join("  •  ");
 </script>
@@ -146,6 +191,8 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
         <button class="btn accent" @click="addFiles"><Icon n="plus" :size="16" />Add file</button>
         <button class="btn" @click="browse">Browse content</button>
         <button v-if="inst.modpack_id" class="btn" :disabled="state !== undefined" @click="packOpen = true">Update modpack</button>
+        <button v-if="updList.length" class="btn accent" :disabled="updating || state !== undefined" :title="state !== undefined ? 'Stop the game first' : ''" @click="updateAll"><Icon n="download" :size="16" />Update all ({{ updList.length }})</button>
+        <button v-else class="btn" :disabled="checking" @click="checkAll"><i v-if="checking" class="spin" />{{ checking ? "Checking…" : "Check updates" }}</button>
         <span class="muted">{{ rows.length }} items</span>
       </div>
       <div v-if="rows.length" class="row selbar" :class="{ active: selRows.length }">
@@ -164,10 +211,11 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
         <input type="checkbox" class="rchk" :checked="selected.has(base(r.file))" :title="'Select (Shift+click for a range)'" @click="pick(i, $event)" />
         <div class="ic"><img v-if="r.icon" :src="r.icon" alt="" /><span v-else>{{ (r.name[0] ?? "?").toUpperCase() }}</span></div>
         <div class="txt" :class="{ off: disabled(r.file) }">
-          <div class="t" title="View details" @click="details(r)">{{ r.name }}</div>
+          <div class="t" title="View details" @click="details(r)">{{ r.name }}<span v-if="upd[r.file]" class="upd" :title="`New: ${upd[r.file].name}`">Update available</span></div>
           <div class="muted s">{{ r.desc || r.file }}</div>
         </div>
         <button class="sw" role="switch" :aria-checked="!disabled(r.file)" :class="{ on: !disabled(r.file) }" :title="disabled(r.file) ? 'Enable' : 'Disable'" @click="run(() => contentToggle(id, folder, r.file))"><i /></button>
+        <button v-if="upd[r.file]" class="btn accent" style="width: 86px" :disabled="updating || state !== undefined" :title="`Update to ${upd[r.file].name}`" @click="updateOne(r)"><Icon n="download" :size="14" />Update</button>
         <button class="btn" style="width: 78px" @click="details(r)">Details</button>
         <button class="btn dsoft" style="width: 34px; padding: 0" title="Remove" @click="run(() => contentDelete(id, folder, r.file))"><Icon n="close" :size="15" /></button>
       </div>
@@ -211,6 +259,7 @@ hr { width: 100%; border: 0; border-top: 1px solid var(--card-hover); margin: 4p
 .t { font-size: 15px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .off { opacity: .5; }
+.upd { margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; color: var(--on-accent); background: var(--accent); vertical-align: 1px; }
 .crow.sel { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
 .rchk { width: 16px; height: 16px; flex: none; margin: 0; cursor: pointer; }
 .selbar { gap: 8px; min-height: 34px; padding: 0 12px; border-radius: 10px; }
