@@ -32,6 +32,7 @@ const sub = ref(0);
 const rows = ref<ContentMeta[]>([]);
 const worlds = ref<World[]>([]);
 const logs = ref<string[]>([]);
+let logEnd = 0;
 const kindLabel = (k: string) => ({ release: "Release", snapshot: "Snapshot", old_beta: "Beta", old_alpha: "Alpha" } as Record<string, string>)[k] ?? k;
 const folder = computed(() => KINDS[sub.value][0]);
 
@@ -41,7 +42,12 @@ async function refresh() {
     info.value = await instanceInfo(id.value);
     const run = await runningInstances();
     state.value = id.value in run ? run[id.value] : undefined;
-    if (tab.value === "logs") logs.value = await instanceLogs(id.value);
+    if (tab.value === "logs") {
+      // only new lines cross the IPC bridge; a chatty game used to re-send the whole buffer ~10×/s
+      const [from, lines] = await instanceLogs(id.value, logEnd);
+      logs.value = from === logEnd ? logs.value.concat(lines).slice(-4000) : lines;
+      logEnd = from + lines.length;
+    }
     else if (tab.value === "worlds") worlds.value = await instanceWorlds(id.value);
     else if (tab.value === "content") {
       const names = (await instanceContent(id.value, folder.value)).filter((n) => !n.startsWith("."));
@@ -52,6 +58,7 @@ async function refresh() {
   }
 }
 onProgress(() => void refresh());
+watch(id, () => { logEnd = 0; logs.value = []; });
 watch([tab, sub, id], () => void refresh(), { immediate: true });
 
 async function run(f: () => Promise<unknown>) {

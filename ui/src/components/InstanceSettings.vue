@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
-import { deleteInstance, duplicateInstance, exportWorld, instanceInfo, instanceWorlds, openInstanceFolder, openPath, pickFile, reinstallInstance, testJava, updateInstance, type InstInfo, type Instance, type World } from "../api";
+import { deleteInstance, duplicateInstance, exportWorld, instanceInfo, instanceWorlds, openInstanceFolder, openPath, pickFile, reinstallInstance, testJava, totalRam, updateInstance, type InstInfo, type Instance, type World } from "../api";
 import { refreshApp } from "../app";
 import { loaderIcon, loaderLabel } from "../lib/format";
 import { useLoaderPick } from "../lib/loaderPick";
@@ -15,6 +15,12 @@ const emit = defineEmits<{ close: []; duplicated: [id: string]; deleted: [] }>()
 const TABS: [string, string][] = [["General", "info"], ["Installation", "wrench"], ["Window", "window"], ["Java and memory", "coffee"], ["Launch hooks", "code"], ["Worlds", "map"]];
 const tab = ref(0);
 const f = reactive<Instance>({ ...props.inst });
+// slider stops at physical RAM minus 2 GB for the OS (16 GB when unknown); the launcher also clamps at launch
+const ramMax = ref(16384);
+onMounted(async () => {
+  const t = await totalRam().catch(() => 0);
+  if (t > 0) ramMax.value = Math.max(1024, Math.floor((t - 2048) / 256) * 256);
+});
 const armed = ref(false);
 const msg = ref("");
 const err = ref("");
@@ -174,7 +180,7 @@ async function del() {
         <p v-if="msg" class="hint">{{ msg }}</p>
         <h4>Memory allocated</h4>
         <p class="hint">Maximum heap size (-Xmx).</p>
-        <div class="row"><input v-model.number="f.max_ram" class="grow" type="range" min="512" max="16384" step="256" @change="save" /><b>{{ f.max_ram }} MB</b></div>
+        <div class="row"><input v-model.number="f.max_ram" class="grow" type="range" min="512" :max="ramMax" step="256" @change="save" /><b>{{ f.max_ram }} MB</b></div>
         <h4>Java arguments</h4>
         <p class="hint">Extra JVM arguments, separated by spaces.</p>
         <input v-model="f.java_args as string" class="inp" placeholder="-XX:+UseG1GC -Dfoo=bar" @blur="save" />

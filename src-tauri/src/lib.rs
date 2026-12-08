@@ -337,11 +337,23 @@ fn duplicate_instance(state: State<'_, AppState>, id: String) -> Result<store::I
 #[tauri::command]
 async fn play(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<(), String> {
     let inst = store::load().into_iter().find(|i| i.id == id).ok_or("Instance not found")?;
-    if state.running.lock().unwrap().contains_key(&id) {
-        return Ok(());
+    // claim the slot before the first await: a double click used to pass the check twice and start two
+    // games (two JVMs writing the same files)
+    {
+        let mut run = state.running.lock().unwrap();
+        if run.contains_key(&id) {
+            return Ok(());
+        }
+        run.insert(id.clone(), None);
     }
     let st = state.inner();
-    let entry = find_entry(st, &inst.version).await?;
+    let entry = match find_entry(st, &inst.version).await {
+        Ok(e) => e,
+        Err(e) => {
+            st.running.lock().unwrap().remove(&id);
+            return Err(e);
+        }
+    };
     launch::push_log(&st.logs, &id, format!("Preparing {}…", inst.version));
     launch::launch(inst, entry, st.downloads.clone(), notifier(&app), st.logs.clone(), st.running.clone());
     Ok(())
@@ -359,8 +371,14 @@ fn running_instances(state: State<'_, AppState>) -> HashMap<String, bool> {
 }
 
 #[tauri::command(async)]
-fn instance_logs(state: State<'_, AppState>, id: String) -> Vec<String> {
-    state.logs.lock().unwrap().get(&id).cloned().unwrap_or_default()
+fn instance_logs(state: State<'_, AppState>, id: String, since: usize) -> (usize, Vec<String>) {
+    state.logs.lock().unwrap().get(&id).map(|b| b.since(since)).unwrap_or_default()
+}
+
+/// Physical RAM in MB (0 when unknown); caps the memory slider.
+#[tauri::command]
+fn total_ram() -> u64 {
+    launch::total_ram_mb()
 }
 
 #[tauri::command(async)]
@@ -1245,6 +1263,7 @@ pub fn run() {
             set_instance_icon,
             instance_icon,
             instance_icons,
+            total_ram,
             reinstall_instance,
             delete_instance,
             duplicate_instance,

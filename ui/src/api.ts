@@ -53,7 +53,9 @@ export const duplicateInstance = (id: string) => invoke<Instance>("duplicate_ins
 export const play = (id: string) => invoke<void>("play", { id });
 export const stop = (id: string) => invoke<void>("stop", { id });
 export const runningInstances = () => invoke<Record<string, boolean>>("running_instances");
-export const instanceLogs = (id: string) => invoke<string[]>("instance_logs", { id });
+/** Log lines from absolute index `since`; returns [index of the first line returned, lines]. */
+export const instanceLogs = (id: string, since: number) => invoke<[number, string[]]>("instance_logs", { id, since });
+export const totalRam = () => invoke<number>("total_ram");
 export const instanceContent = (id: string, folder: Folder) => invoke<string[]>("instance_content", { id, folder });
 export const installContentVersion = (id: string, project: string, version: string, title: string, ptype: string, replace: string | null = null) =>
   invoke<void>("install_content_version", { id, project, version, title, ptype, replace });

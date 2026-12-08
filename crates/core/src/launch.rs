@@ -12,7 +12,29 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-pub type Logs = Arc<Mutex<HashMap<String, Vec<String>>>>;
+pub type Logs = Arc<Mutex<HashMap<String, LogBuf>>>;
+
+/// Log lines of one instance. `dropped` counts lines trimmed from the front, so the UI can ask only for
+/// lines it has not seen (`since`) instead of copying the whole buffer on every progress event.
+#[derive(Default)]
+pub struct LogBuf {
+    pub dropped: usize,
+    pub lines: Vec<String>,
+}
+
+impl LogBuf {
+    /// Lines from absolute index `since` on, and the absolute index of the first one returned.
+    pub fn since(&self, since: usize) -> (usize, Vec<String>) {
+        let total = self.dropped + self.lines.len();
+        if since < self.dropped || since > total {
+            return (self.dropped, self.lines.clone());
+        }
+        (since, self.lines[since - self.dropped..].to_vec())
+    }
+}
+
+/// Longest single log line kept; a game printing without newlines must not grow memory forever.
+const MAX_LINE: usize = 16 * 1024;
 
 /// Max log lines kept per instance (the game can print forever; the oldest lines are dropped).
 const MAX_LOG_LINES: usize = 4000;
@@ -20,10 +42,12 @@ const MAX_LOG_LINES: usize = 4000;
 /// Appends a log line, keeping memory bounded.
 pub fn push_log(logs: &Logs, id: &str, msg: String) {
     let mut g = logs.lock().unwrap();
-    let v = g.entry(id.to_string()).or_default();
-    v.push(msg);
-    if v.len() > MAX_LOG_LINES + 500 {
-        v.drain(..v.len() - MAX_LOG_LINES);
+    let b = g.entry(id.to_string()).or_default();
+    b.lines.push(msg);
+    if b.lines.len() > MAX_LOG_LINES + 500 {
+        let n = b.lines.len() - MAX_LOG_LINES;
+        b.lines.drain(..n);
+        b.dropped += n;
     }
 }
 /// instance id -> child (None while still preparing files)
@@ -189,10 +213,78 @@ fn collect_args(v: &Value, key: &str, map: &HashMap<&str, String>) -> Vec<String
     out
 }
 
+/// Stops the game and everything it started. With a wrapper (`gamemoderun`, `prime-run`, ...) the child is
+/// the wrapper, and killing only it left Java running in the background, holding its RAM.
 pub fn stop(running: &Running, id: &str) {
-    if let Some(Some(child)) = running.lock().unwrap().get(id) {
-        let _ = child.lock().unwrap().kill();
+    let child = running.lock().unwrap().get(id).cloned().flatten();
+    let Some(child) = child else { return };
+    let mut c = child.lock().unwrap();
+    if matches!(c.try_wait(), Ok(Some(_))) {
+        return;
     }
+    let pid = c.id().to_string();
+    #[cfg(windows)]
+    let tree = {
+        use std::os::windows::process::CommandExt;
+        Command::new("taskkill").args(["/T", "/F", "/PID", &pid]).creation_flags(0x0800_0000).stdout(Stdio::null()).stderr(Stdio::null()).status()
+    };
+    // the game runs in its own process group (see `run`), so the group id is its pid
+    #[cfg(not(windows))]
+    let tree = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    if !tree.map(|s| s.success()).unwrap_or(false) {
+        let _ = c.kill();
+    }
+}
+
+/// Physical memory in MB (0 when unknown).
+pub fn total_ram_mb() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|s| s.lines().find(|l| l.starts_with("MemTotal:"))?.split_whitespace().nth(1)?.parse::<u64>().ok())
+            .map_or(0, |kb| kb / 1024)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok().and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok()).map_or(0, |b| b / 1024 / 1024)
+    }
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct MemoryStatusEx {
+            length: u32,
+            memory_load: u32,
+            total_phys: u64,
+            avail_phys: u64,
+            total_page_file: u64,
+            avail_page_file: u64,
+            total_virtual: u64,
+            avail_virtual: u64,
+            avail_extended_virtual: u64,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
+        }
+        let mut m = MemoryStatusEx { length: std::mem::size_of::<MemoryStatusEx>() as u32, memory_load: 0, total_phys: 0, avail_phys: 0, total_page_file: 0, avail_page_file: 0, total_virtual: 0, avail_virtual: 0, avail_extended_virtual: 0 };
+        // SAFETY: `m` is a correctly sized MEMORYSTATUSEX with `dwLength` set, as the API requires.
+        if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 { m.total_phys / 1024 / 1024 } else { 0 }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        0
+    }
+}
+
+/// Heap size actually given to Java: never more than physical RAM minus 2 GB for the OS (min 512 MB), so a
+/// too-high setting (e.g. copied from another PC) cannot push the whole machine into swap.
+fn safe_heap(want: u32) -> u32 {
+    let total = total_ram_mb();
+    if total == 0 {
+        return want;
+    }
+    want.min(total.saturating_sub(2048).max(512) as u32)
 }
 
 pub fn launch(inst: store::Instance, entry: VersionEntry, dls: Downloads, ctx: Notify, logs: Logs, running: Running) {
@@ -424,7 +516,11 @@ fn run(
     map.insert("user_properties", "{}".into());
     map.insert("game_assets", assets_root.join("virtual").join("legacy").display().to_string());
 
-    let mut args: Vec<String> = vec![format!("-Xmx{}M", inst.max_ram)];
+    let heap = safe_heap(inst.max_ram);
+    if heap < inst.max_ram {
+        log(format!("Memory limit lowered from {} MB to {heap} MB: this PC has {} MB of RAM", inst.max_ram, total_ram_mb()));
+    }
+    let mut args: Vec<String> = vec![format!("-Xmx{heap}M")];
     if v["arguments"].is_object() {
         args.extend(collect_args(&v, "jvm", &map));
         args.push(v["mainClass"].as_str().ok_or("no mainClass")?.to_string());
@@ -467,6 +563,12 @@ fn run(
         }
     }
     cmd.args(&args).current_dir(&game_dir).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // own process group, so Stop can kill the wrapper and Java together
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -491,7 +593,15 @@ fn run(
         if let Some(r) = r {
             std::thread::spawn(move || {
                 use std::io::BufRead;
-                for line in BufReader::new(r).split(b'\n').flatten() {
+                // `take` bounds one line: an endless line without '\n' is cut into MAX_LINE pieces
+                let mut r = BufReader::new(r);
+                let mut line = Vec::new();
+                loop {
+                    line.clear();
+                    match (&mut r).take(MAX_LINE as u64).read_until(b'\n', &mut line) {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => {}
+                    }
                     let text = String::from_utf8_lossy(&line).trim_end().to_string();
                     feed.line(&text);
                     log(text);
