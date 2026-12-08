@@ -150,6 +150,13 @@ pub fn curseforge_key() -> String {
     resolve(ENV_CF_KEY, |c| &c.curseforge_api_key, "curseforge_key.txt", BUILD_CF_KEY, CURSEFORGE_API_KEY)
 }
 
+/// The key compiled into the app (build-time secret, else the constant). Used as a fallback when a key set through
+/// env / config.json / a stale `curseforge_key.txt` is rejected by CurseForge (401/403), so a bad override never
+/// turns CurseForge off.
+pub fn builtin_curseforge_key() -> String {
+    BUILD_CF_KEY.and_then(clean).or_else(|| clean(CURSEFORGE_API_KEY)).unwrap_or_default()
+}
+
 pub fn client_id_from_env() -> bool {
     env(ENV_CLIENT_ID).is_some()
 }

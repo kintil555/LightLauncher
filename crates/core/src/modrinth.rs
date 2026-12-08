@@ -44,8 +44,22 @@ impl Version {
     }
 }
 
+/// One shared agent: keep-alive connection pool (no TLS handshake per request) and hard timeouts, so a stalled
+/// request can never leave a page loading forever. This is what the Modrinth App's HTTP layer does too.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::AgentBuilder::new()
+            .timeout_connect(std::time::Duration::from_secs(8))
+            .timeout_read(std::time::Duration::from_secs(20))
+            .timeout_write(std::time::Duration::from_secs(10))
+            .max_idle_connections_per_host(8)
+            .build()
+    })
+}
+
 fn get(path: &str, query: &[(&str, &str)]) -> Result<Value, String> {
-    let mut req = ureq::get(&format!("{API}{path}")).set("User-Agent", UA);
+    let mut req = agent().get(&format!("{API}{path}")).set("User-Agent", UA);
     for (k, v) in query {
         req = req.query(k, v);
     }
@@ -127,15 +141,11 @@ pub struct VersionRow {
     pub date: String,
 }
 
-/// Project page data. The project and its members load in parallel; the version list is NOT part of it
-/// (`/project/{id}/version` is megabytes for big mods), the page asks `version_rows` only when it is opened.
+/// Project page data: ONE request (`/project/{id}` already carries the description), like the Modrinth App, which
+/// renders as soon as the project arrives. Members (`members`) and the version list (`version_rows`) are separate,
+/// later requests so they can never delay the description.
 pub fn project(id: &str) -> Result<Info, String> {
-    let (v, members_raw) = std::thread::scope(|sc| {
-        let m = sc.spawn(|| get(&format!("/project/{id}/members"), &[]));
-        let v = get(&format!("/project/{id}"), &[]);
-        (v, m.join().unwrap_or_else(|_| Err("members request panicked".into())))
-    });
-    let v = v?;
+    let v = get(&format!("/project/{id}"), &[])?;
     let mut links: Vec<(String, String)> = Vec::new();
     for (k, l) in [("source_url", "Source"), ("issues_url", "Issues"), ("wiki_url", "Wiki"), ("discord_url", "Discord")] {
         if let Some(u) = v[k].as_str().filter(|u| u.starts_with("http")) {
@@ -179,22 +189,12 @@ pub fn project(id: &str) -> Result<Info, String> {
         .unwrap_or_default();
     gallery_raw.sort_by_key(|(featured, ordering, _)| (!*featured, *ordering));
     let gallery: Vec<GalleryImage> = gallery_raw.into_iter().map(|(_, _, g)| g).collect();
-    let members: Vec<(String, String)> = members_raw
-        .ok()
-        .and_then(|m| {
-            m.as_array().map(|a| {
-                a.iter()
-                    .filter_map(|m| Some((m["user"]["username"].as_str()?.to_string(), m["role"].as_str().unwrap_or("").to_string())))
-                    .collect()
-            })
-        })
-        .unwrap_or_default();
     Ok(Info {
         client: v["client_side"].as_str().unwrap_or("").to_string(),
         server: v["server_side"].as_str().unwrap_or("").to_string(),
         donations,
         gallery,
-        members,
+        members: Vec::new(),
         versions: Vec::new(),
         body: v["body"].as_str().unwrap_or("").to_string(),
         categories: cats,
@@ -207,6 +207,18 @@ pub fn project(id: &str) -> Result<Info, String> {
         env,
         links,
     })
+}
+
+/// Team members of a project as `(username, role)`; loaded after the page is already showing.
+pub fn members(id: &str) -> Result<Vec<(String, String)>, String> {
+    Ok(get(&format!("/project/{id}/members"), &[])?
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| Some((m["user"]["username"].as_str()?.to_string(), m["role"].as_str().unwrap_or("").to_string())))
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// Version overview for the project page, newest first, without changelogs (they are most of the payload).

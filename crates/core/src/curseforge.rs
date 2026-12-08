@@ -9,19 +9,43 @@ const GAME: &str = "432"; // Minecraft
 pub const PREFIX: &str = "cf:";
 
 pub fn available() -> bool {
-    !store::curseforge_key().is_empty()
+    !store::curseforge_key().is_empty() || !crate::config::builtin_curseforge_key().is_empty()
+}
+
+/// Keys to try, in order: the configured one, then the built-in one (deduplicated, empty ones dropped).
+pub fn keys() -> Vec<String> {
+    let mut v = vec![store::curseforge_key(), crate::config::builtin_curseforge_key()];
+    v.retain(|k| !k.is_empty());
+    v.dedup();
+    v
+}
+
+/// Runs `f(key)` with each key until one is not rejected (401/403).
+pub fn with_key<T>(f: impl Fn(&str) -> Result<T, ureq::Error>) -> Result<T, String> {
+    let keys = keys();
+    if keys.is_empty() {
+        return Err("no CurseForge API key".into());
+    }
+    let mut last = String::new();
+    for k in &keys {
+        match f(k) {
+            Ok(v) => return Ok(v),
+            Err(ureq::Error::Status(c, _)) if c == 401 || c == 403 => last = format!("CurseForge API: key rejected (HTTP {c})"),
+            Err(e) => return Err(format!("CurseForge API: {e}")),
+        }
+    }
+    Err(last)
 }
 
 fn get(path: &str, query: &[(&str, &str)]) -> Result<Value, String> {
-    let key = store::curseforge_key();
-    if key.is_empty() {
-        return Err("no CurseForge API key".into());
-    }
-    let mut req = ureq::get(&format!("{API}{path}")).set("x-api-key", &key).set("Accept", "application/json");
-    for (k, v) in query {
-        req = req.query(k, v);
-    }
-    req.call().map_err(|e| format!("CurseForge API: {e}"))?.into_json().map_err(|e| e.to_string())
+    let resp = with_key(|key| {
+        let mut req = ureq::get(&format!("{API}{path}")).set("x-api-key", key).set("Accept", "application/json");
+        for (k, v) in query {
+            req = req.query(k, v);
+        }
+        req.call()
+    })?;
+    resp.into_json().map_err(|e| e.to_string())
 }
 
 fn class_id(ptype: &str) -> &'static str {

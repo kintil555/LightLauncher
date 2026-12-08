@@ -2,7 +2,7 @@
 import Icon from "../components/Icon.vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { curseforgeAvailable, importModpack, installContent, pickFile, searchProjects, type Hit } from "../api";
+import { curseforgeAvailable, importModpack, installContent, pickFile, prefetchProject, searchProjects, type Hit } from "../api";
 import { app } from "../app";
 import InstallPick from "../components/InstallPick.vue";
 import PackPick from "../components/PackPick.vue";
@@ -112,7 +112,7 @@ const open = (h: Hit) => router.push({ path: `/project/${h.id}`, query: { title:
       <span class="muted">{{ hits.length }} results  •  page {{ page + 1 }} of {{ pages }}</span>
     </div>
     <div class="list">
-      <article v-for="h in shown" :key="h.id" class="card hit">
+      <article v-for="h in shown" :key="h.id" class="card hit" @mouseenter="prefetchProject(h.id)">
         <img v-if="h.icon" :src="h.icon" width="56" height="56" loading="lazy" alt="" />
         <div v-else class="ph" />
         <div class="grow">

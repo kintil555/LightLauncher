@@ -69,6 +69,15 @@ pub fn info(project: &str) -> Result<modrinth::Info, String> {
     }
 }
 
+/// Project team (Modrinth only; CurseForge authors come with the project itself).
+pub fn members(project: &str) -> Result<Vec<(String, String)>, String> {
+    if is_cf(project) {
+        Ok(Vec::new())
+    } else {
+        modrinth::members(project)
+    }
+}
+
 /// Version overview for the project page (Modrinth without changelogs; CurseForge files mapped onto the same rows).
 pub fn version_rows(project: &str) -> Result<Vec<modrinth::VersionRow>, String> {
     if is_cf(project) {

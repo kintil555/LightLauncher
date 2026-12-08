@@ -1,4 +1,5 @@
 //! Modpacks: Modrinth `.mrpack` and CurseForge `.zip` install, import and update.
+use crate::curseforge;
 use crate::files;
 use crate::launch::{self, Logs, Running};
 use crate::loader;
@@ -97,20 +98,19 @@ fn cf_loader(m: &Value) -> Result<(String, String, String), String> {
     })
 }
 
-fn cf_post(path: &str, key: &str, body: Value) -> Result<Value, String> {
-    ureq::post(&format!("https://api.curseforge.com{path}"))
-        .set("x-api-key", key)
-        .set("Accept", "application/json")
-        .send_json(body)
-        .map_err(|e| format!("CurseForge API: {e}"))?
-        .into_json()
-        .map_err(|e| e.to_string())
+fn cf_post(path: &str, body: Value) -> Result<Value, String> {
+    let resp = curseforge::with_key(|key| {
+        ureq::post(&format!("https://api.curseforge.com{path}"))
+            .set("x-api-key", key)
+            .set("Accept", "application/json")
+            .send_json(body.clone())
+    })?;
+    resp.into_json().map_err(|e| e.to_string())
 }
 
 fn parse_curseforge(m: &Value) -> Result<Pack, String> {
     let (mc, loader, lv) = cf_loader(m)?;
-    let key = store::curseforge_key();
-    if key.is_empty() {
+    if !curseforge::available() {
         return Err("CurseForge packs need an API key: set EMERALDLAUNCHER_CF_KEY or curseforge_api_key in config.json (free at console.curseforge.com).".into());
     }
     let ids: Vec<u64> = m["files"]
@@ -122,7 +122,7 @@ fn parse_curseforge(m: &Value) -> Result<Pack, String> {
         .collect();
     let mut info: HashMap<u64, (u64, String, Option<String>, Option<String>)> = HashMap::new();
     for chunk in ids.chunks(100) {
-        let r = cf_post("/v1/mods/files", &key, json!({ "fileIds": chunk }))?;
+        let r = cf_post("/v1/mods/files", json!({ "fileIds": chunk }))?;
         for f in r["data"].as_array().ok_or("bad CurseForge response")? {
             let (Some(id), Some(name)) = (f["id"].as_u64(), f["fileName"].as_str()) else { continue };
             let sha1 = f["hashes"]
@@ -138,7 +138,7 @@ fn parse_curseforge(m: &Value) -> Result<Pack, String> {
     mod_ids.dedup();
     let mut class: HashMap<u64, u64> = HashMap::new();
     for chunk in mod_ids.chunks(100) {
-        let r = cf_post("/v1/mods", &key, json!({ "modIds": chunk }))?;
+        let r = cf_post("/v1/mods", json!({ "modIds": chunk }))?;
         for p in r["data"].as_array().ok_or("bad CurseForge response")? {
             if let (Some(id), Some(c)) = (p["id"].as_u64(), p["classId"].as_u64()) {
                 class.insert(id, c);

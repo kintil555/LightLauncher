@@ -95,6 +95,18 @@ async fn project_info(state: State<'_, AppState>, id: String) -> Result<modrinth
     Ok(info)
 }
 
+/// Warms the project cache (called when a card is hovered) so the page opens with the description already there.
+#[tauri::command]
+async fn prefetch_project(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    project_info(state, id).await.map(|_| ())
+}
+
+/// Team members, requested after the page is on screen so they never delay the description.
+#[tauri::command]
+async fn project_members(id: String) -> Result<Vec<(String, String)>, String> {
+    blocking(move || hub::members(&id)).await
+}
+
 #[tauri::command]
 async fn project_version_rows(id: String) -> Result<Vec<modrinth::VersionRow>, String> {
     blocking(move || hub::version_rows(&id)).await
@@ -911,6 +923,16 @@ pub fn run() {
             loader_games: Mutex::new(HashMap::new()),
             project_cache: Mutex::new(HashMap::new()),
         })
+        // After alt-tab / returning from another app (e.g. the running game) WebView2 can leave the window without
+        // keyboard+mouse focus, so nothing is clickable. Hand focus back to the main webview whenever the window
+        // is activated (the seed-map child webview must not keep it).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                if let Some(wv) = window.app_handle().get_webview("main") {
+                    let _ = wv.set_focus();
+                }
+            }
+        })
         .setup(|app| {
             config::ensure_file();
             updater::cleanup();
@@ -921,6 +943,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             search_projects,
             project_info,
+            prefetch_project,
+            project_members,
             project_version_rows,
             project_versions,
             game_versions,

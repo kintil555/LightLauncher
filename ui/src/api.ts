@@ -76,6 +76,8 @@ export interface ProjectInfo {
   [k: string]: unknown;
 }
 export const projectInfo = (id: string) => invoke<ProjectInfo>("project_info", { id });
+export const prefetchProject = (id: string) => invoke<void>("prefetch_project", { id }).catch(() => undefined);
+export const projectMembers = (id: string) => invoke<[string, string][]>("project_members", { id });
 export const openUrl = (url: string) => invoke<void>("open_url", { url });
 
 // ---------- modpacks ----------

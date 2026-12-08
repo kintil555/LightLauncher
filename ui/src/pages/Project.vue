@@ -2,7 +2,7 @@
 import Icon from "../components/Icon.vue";
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { openUrl, projectInfo, projectVersionRows, type ProjectInfo, type VersionRow } from "../api";
+import { openUrl, projectInfo, projectMembers, projectVersionRows, type ProjectInfo, type VersionRow } from "../api";
 import Description from "../components/Description.vue";
 import InstallPick from "../components/InstallPick.vue";
 import PackPick from "../components/PackPick.vue";
@@ -22,6 +22,7 @@ const packPick = ref(false);
 
 // Versions are a separate, lazy request (the full list is huge for popular mods); a stale answer for a
 // project the user already left is dropped.
+const team = ref<[string, string][]>([]);
 const rows = ref<VersionRow[] | null>(null);
 const rowsErr = ref("");
 let seq = 0;
@@ -29,13 +30,16 @@ watch(id, async () => {
   const my = ++seq;
   info.value = null;
   rows.value = null;
+  team.value = [];
   rowsErr.value = "";
   error.value = "";
   tab.value = "desc";
   if (local.value) return;
   try {
     const i = await projectInfo(id.value);
-    if (my === seq) info.value = i;
+    if (my !== seq) return;
+    info.value = i; // description + sidebar show now; the team arrives later and never blocks them
+    projectMembers(id.value).then((m) => { if (my === seq) team.value = m; }).catch(() => undefined);
   } catch (e) {
     if (my === seq) error.value = String(e);
   }
@@ -55,7 +59,7 @@ const author = computed(() => String(route.query.author ?? ""));
 const downloads = computed(() => Number(route.query.downloads ?? 0));
 const icon = computed(() => String(route.query.icon ?? ""));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const members = computed(() => (info.value?.members as [string, string][] | undefined) ?? []);
+const members = computed(() => (team.value.length ? team.value : ((info.value?.members as [string, string][] | undefined) ?? [])));
 const source = computed(() => (id.value.startsWith("cf:") ? "CurseForge" : "Modrinth"));
 const mcText = (v: string[]) => [...v].reverse().slice(0, 4).join(", ") + (v.length > 4 ? ` +${v.length - 4}` : "");
 const ptype = computed(() => String(route.query.ptype ?? "mod"));
