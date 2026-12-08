@@ -83,7 +83,7 @@ function build(e: Entry) {
     ch(1, "r") + ch(0.93, "g") + ch(0.86, "b") +
     `<feBlend in="cr" in2="cg" mode="screen" result="rg"/><feBlend in="rg" in2="cb" mode="screen"/>`;
   if (!e.filter) { ensureHost().appendChild(f); e.filter = f; }
-  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? 1.5 : .6}px) url(#${id}) saturate(1.35) brightness(1.05)`);
+  el.style.setProperty("--lg-bf", `blur(${el.matches(THICK) ? .45 : .2}px) url(#${id}) saturate(1.35) brightness(1.05)`);
 }
 
 const kind = (el: HTMLElement) => (el.matches(THICK) ? "thick" : el.matches(BAR) ? "bar" : "float");
