@@ -18,7 +18,7 @@ export function tileColor(name: string): string {
   return TILE[Number(h % BigInt(TILE.length))];
 }
 const LOADER_ICONS: Record<string, string> = {
-  vanilla: "/loaders/vanilla.png", fabric: "/loaders/fabric.svg", quilt: "/loaders/quilt.svg", forge: "/loaders/forge.svg", neoforge: "/loaders/neoforge.png",
+  vanilla: "/loaders/vanilla.png", fabric: "/loaders/fabric.png", quilt: "/loaders/quilt.svg", forge: "/loaders/forge.svg", neoforge: "/loaders/neoforge.svg",
 };
 export const loaderIcon = (l: string) => LOADER_ICONS[l] ?? LOADER_ICONS.vanilla;
 export const loaderLabel = (l: string) => ({ vanilla: "Vanilla", fabric: "Fabric", quilt: "Quilt", forge: "Forge", neoforge: "NeoForge" } as Record<string, string>)[l] ?? "Vanilla";

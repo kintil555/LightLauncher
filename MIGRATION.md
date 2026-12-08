@@ -64,4 +64,4 @@ skins.rs, skinview.rs, seedmap.rs, blocks.rs, appsettings.rs (storage cleanup, m
 - Instance settings: Modrinth sidebar layout; Installation tab changes version / loader and Repair (`reinstall_instance`).
 - Project page: `project_info` no longer downloads the full version list (MBs); members load in parallel, info is cached,
   versions come from `project_version_rows` (no changelogs) when the tab opens. Description HTML is cached, images lazy.
-- Loader icons: `ui/public/loaders/{fabric,forge,quilt}.svg` (pixel-grid fox traced cell by cell, Forge anvil, Quilt patch grid).
+- Loader icons: `ui/public/loaders/{neoforge,forge,quilt}.svg` (NeoForge = pixel-grid fox traced cell by cell, Forge anvil, Quilt patch grid).
