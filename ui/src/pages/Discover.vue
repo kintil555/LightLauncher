@@ -14,7 +14,7 @@ import { fmtNum, loaderLabel } from "../lib/format";
 const PER_PAGE = 10;
 const router = useRouter();
 const route = useRoute();
-const types: [string, string][] = [["mod", "Mods"], ["resourcepack", "Resource packs"], ["shader", "Shaders"], ["modpack", "Modpacks"]];
+const allTypes: [string, string][] = [["mod", "Mods"], ["resourcepack", "Resource packs"], ["shader", "Shaders"], ["modpack", "Modpacks"]];
 const ptype = ref("mod");
 const q = ref("");
 const hits = ref<Hit[]>([]);
@@ -31,6 +31,12 @@ const packPick = ref<string | null>(null);
 // "Browse content" on an instance page opens Discover for that instance and content type
 if (route.query.inst) target.value = String(route.query.inst);
 if (route.query.type) ptype.value = String(route.query.type);
+if (target.value && ptype.value === "modpack") ptype.value = "mod";
+/** Modpacks create their own instance, so the tab is hidden while browsing for one instance. */
+const types = computed(() => (target.value ? allTypes.filter((t) => t[0] !== "modpack") : allTypes));
+watch(target, (t) => {
+  if (t && ptype.value === "modpack") setType("mod");
+});
 
 const inst = computed(() => app.instances.find((i) => i.id === target.value));
 const pages = computed(() => Math.max(1, Math.ceil(hits.value.length / PER_PAGE)));

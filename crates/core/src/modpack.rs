@@ -247,11 +247,16 @@ fn execute(src: Source, update: Option<store::Instance>, env: &Env, dl: u64) -> 
             return Err("not a modpack: no modrinth.index.json or manifest.json".into());
         }
     };
-    let entry = match &*env.manifest.lock().unwrap() {
-        Some(Ok(l)) => l.iter().find(|e| e.id == pack.mc).cloned(),
-        _ => None,
+    let loaded = matches!(&*env.manifest.lock().unwrap(), Some(Ok(_)));
+    if !loaded {
+        let fetched = mojang::fetch_manifest();
+        *env.manifest.lock().unwrap() = Some(fetched);
     }
-    .ok_or_else(|| format!("Minecraft {} is not in the version manifest (not loaded yet?)", pack.mc))?;
+    let entry = match &*env.manifest.lock().unwrap() {
+        Some(Ok(l)) => l.iter().find(|e| e.id == pack.mc).cloned().ok_or_else(|| format!("Minecraft {} is not in the version manifest", pack.mc)),
+        Some(Err(e)) => Err(format!("could not load the Minecraft version manifest: {e}")),
+        None => Err("could not load the Minecraft version manifest".to_string()),
+    }?;
 
     let mut inst = update.unwrap_or_else(|| store::Instance {
         id: store::new_id(&pack.name),
