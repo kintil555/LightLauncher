@@ -159,17 +159,22 @@ async function startMove() {
 }
 function poll() {
   window.clearInterval(timer);
-  timer = window.setInterval(async () => {
-    mig.value = await migrationState();
-    if (mig.value.running) return;
+  let inFlight = false;
+  const mine = (timer = window.setInterval(async () => {
+    // a slow backend call must not let ticks pile up and run the "finished" branch twice
+    if (inFlight) return;
+    inFlight = true;
+    try { mig.value = await migrationState(); } finally { inFlight = false; }
+    if (mig.value.running || timer !== mine) return;
     window.clearInterval(timer);
+    timer = undefined;
     const r = mig.value.result;
     if (r) status.value = "Ok" in r ? [r.Ok, true] : [r.Err, false];
     target.value = null;
     loc.value = await locations();
     await refreshApp();
     await scan();
-  }, 300);
+  }, 300));
 }
 const migPct = computed(() => (mig.value && mig.value.total > 0 ? Math.round((mig.value.done / mig.value.total) * 100) : 0));
 

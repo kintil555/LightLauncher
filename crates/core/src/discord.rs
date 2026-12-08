@@ -6,7 +6,9 @@ use crate::{config, nbt};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LARGE_IMAGE: &str = "https://raw.githubusercontent.com/kintil555/LightLauncher/main/assets/icon.png";
@@ -15,7 +17,7 @@ const FRAME: u32 = 1;
 const CLOSE: u32 = 2;
 const PING: u32 = 3;
 const PONG: u32 = 4;
-/// How often to look for Discord again when it is not running.
+/// How often to look for Discord again when it is not running (only while a game is running).
 const RETRY: Duration = Duration::from_secs(15);
 
 /// What the player is doing, as far as the log tells.
@@ -186,74 +188,151 @@ fn set_activity(p: &mut Pipe, activity: Value, nonce: u64) -> std::io::Result<()
 }
 
 enum Msg {
-    Event(Event),
-    End,
+    Start(u64, Game),
+    Event(u64, Event),
+    End(u64),
 }
 
-fn worker(rx: Receiver<Msg>, app_id: String, game: Game) {
-    let launched = SystemTime::now() - Duration::from_secs(2);
-    let started = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let mut place = Place::Menu;
-    let mut pipe: Option<Pipe> = None;
-    let mut dirty = true;
-    let mut nonce = 0;
-    loop {
-        if dirty {
-            if pipe.is_none() {
-                pipe = connect(&app_id);
+struct Session {
+    key: u64,
+    game: Game,
+    place: Place,
+    launched: SystemTime,
+    started: u64,
+}
+
+/// One Discord connection shared by every running game (like Modrinth's `DiscordGuard`): games no longer
+/// fight over the presence, and the pipe is closed while nothing is running.
+struct Link {
+    app_id: String,
+    pipe: Option<Pipe>,
+    nonce: u64,
+    /// last activity Discord accepted; identical updates are not resent
+    shown: Option<Value>,
+}
+
+impl Link {
+    fn send(&mut self, activity: Value) -> bool {
+        if self.pipe.is_some() && self.shown.as_ref() == Some(&activity) {
+            return true;
+        }
+        // a dead pipe gets one immediate reconnect + retry before waiting for the next RETRY tick
+        for _ in 0..2 {
+            if self.pipe.is_none() {
+                self.pipe = connect(&self.app_id);
+                self.shown = None;
             }
-            if let Some(p) = pipe.as_mut() {
-                nonce += 1;
-                match set_activity(p, activity(&game, &place, started), nonce) {
-                    Ok(()) => dirty = false,
-                    Err(_) => pipe = None,
+            let Some(p) = self.pipe.as_mut() else { return false };
+            self.nonce += 1;
+            if set_activity(p, activity.clone(), self.nonce).is_ok() {
+                self.shown = Some(activity);
+                return true;
+            }
+            self.pipe = None;
+        }
+        false
+    }
+
+    /// Clears the presence and lets go of the pipe (closing it also clears it on Discord's side).
+    fn close(&mut self) {
+        if let Some(p) = self.pipe.as_mut() {
+            self.nonce += 1;
+            let _ = set_activity(p, Value::Null, self.nonce);
+        }
+        self.pipe = None;
+        self.shown = None;
+    }
+}
+
+fn worker(rx: Receiver<Msg>, app_id: String) {
+    let mut link = Link { app_id, pipe: None, nonce: 0, shown: None };
+    let mut games: Vec<Session> = Vec::new();
+    let mut synced = true;
+    loop {
+        // the newest game owns the presence; older ones take over when it exits
+        if !synced {
+            synced = match games.last() {
+                Some(s) => link.send(activity(&s.game, &s.place, s.started)),
+                None => {
+                    link.close();
+                    true
+                }
+            };
+        }
+        let msg = if games.is_empty() {
+            // nothing running: block without waking up until a game starts
+            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            rx.recv_timeout(RETRY)
+        };
+        match msg {
+            Ok(Msg::Start(key, game)) => {
+                let started = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                games.push(Session { key, game, place: Place::Menu, launched: SystemTime::now() - Duration::from_secs(2), started });
+                synced = false;
+            }
+            Ok(Msg::Event(key, e)) => {
+                if let Some(s) = games.iter_mut().find(|s| s.key == key) {
+                    let place = match e {
+                        Event::LocalWorld => Place::World(opened_world(&s.game.game_dir, s.launched).unwrap_or_else(|| "Singleplayer".into())),
+                        Event::Server => Place::Server,
+                        Event::Left => Place::Menu,
+                    };
+                    if place != s.place {
+                        s.place = place;
+                        synced = false;
+                    }
                 }
             }
-        }
-        match rx.recv_timeout(RETRY) {
-            Ok(Msg::Event(e)) => {
-                place = match e {
-                    Event::LocalWorld => Place::World(opened_world(&game.game_dir, launched).unwrap_or_else(|| "Singleplayer".into())),
-                    Event::Server => Place::Server,
-                    Event::Left => Place::Menu,
-                };
-                dirty = true;
+            Ok(Msg::End(key)) => {
+                games.retain(|s| s.key != key);
+                synced = false;
             }
-            Ok(Msg::End) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    // closing the pipe also clears the presence; clearing first makes it immediate
-    if let Some(p) = pipe.as_mut() {
-        let _ = set_activity(p, Value::Null, nonce + 1);
-    }
+    link.close();
+}
+
+/// The shared worker, started on first use. `None` when no Discord application ID is configured.
+fn manager() -> Option<&'static Sender<Msg>> {
+    static MGR: OnceLock<Option<Sender<Msg>>> = OnceLock::new();
+    MGR.get_or_init(|| {
+        let app_id = config::discord_app_id();
+        if app_id.is_empty() {
+            return None;
+        }
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new().name("discord-rpc".into()).spawn(move || worker(rx, app_id)).ok()?;
+        Some(tx)
+    })
+    .as_ref()
 }
 
 /// Handle used by the log reader threads.
 #[derive(Clone)]
-pub struct Feed(Option<Sender<Msg>>);
+pub struct Feed(Option<(u64, &'static Sender<Msg>)>);
 
 impl Feed {
     pub fn line(&self, line: &str) {
-        if let (Some(tx), Some(e)) = (&self.0, parse_line(line)) {
-            let _ = tx.send(Msg::Event(e));
+        if let (Some((key, tx)), Some(e)) = (&self.0, parse_line(line)) {
+            let _ = tx.send(Msg::Event(*key, e));
         }
     }
 }
 
-/// The presence of one game; dropping it clears the presence.
+/// The presence of one game; dropping it hands the presence to another running game or clears it.
 pub struct Presence(Feed);
 
 impl Presence {
     /// Does nothing when no Discord application ID is configured.
     pub fn start(game: Game) -> Self {
-        let app_id = config::discord_app_id();
-        if app_id.is_empty() {
-            return Presence(Feed(None));
-        }
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || worker(rx, app_id, game));
-        Presence(Feed(Some(tx)))
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let Some(tx) = manager() else { return Presence(Feed(None)) };
+        let key = NEXT.fetch_add(1, Ordering::Relaxed);
+        let _ = tx.send(Msg::Start(key, game));
+        Presence(Feed(Some((key, tx))))
     }
 
     pub fn feed(&self) -> Feed {
@@ -263,8 +342,8 @@ impl Presence {
 
 impl Drop for Presence {
     fn drop(&mut self) {
-        if let Some(tx) = &(self.0).0 {
-            let _ = tx.send(Msg::End);
+        if let Some((key, tx)) = &(self.0).0 {
+            let _ = tx.send(Msg::End(*key));
         }
     }
 }

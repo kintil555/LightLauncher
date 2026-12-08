@@ -6,10 +6,12 @@ import {
   openInstanceFolder, pickFiles, resolveInstalled, play, runningInstances, stop, type ContentMeta, type Folder, type UpdateItem, type InstInfo, type Instance, type World,
 } from "../api";
 import Icon from "../components/Icon.vue";
+import IconPicker from "../components/IconPicker.vue";
+import InstanceIcon from "../components/InstanceIcon.vue";
 import InstanceSettings from "../components/InstanceSettings.vue";
 import Modal from "../components/Modal.vue";
 import PackPick from "../components/PackPick.vue";
-import { fmtBytes, loaderLabel, tileColor } from "../lib/format";
+import { fmtBytes, loaderLabel } from "../lib/format";
 
 const route = useRoute();
 const router = useRouter();
@@ -20,6 +22,7 @@ const state = ref<boolean | undefined>(undefined); // undefined = idle, false = 
 const error = ref("");
 const packOpen = ref(false);
 const setOpen = ref(false);
+const iconOpen = ref(false);
 
 type Tab = "content" | "files" | "worlds" | "logs";
 const TABS: [Tab, string][] = [["content", "Content"], ["files", "Files"], ["worlds", "Worlds"], ["logs", "Logs"]];
@@ -171,7 +174,7 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
 <template>
   <div v-if="inst" class="stack">
     <div class="row head">
-      <div class="tile" :style="{ background: `linear-gradient(135deg, ${tileColor(inst.name)}, color-mix(in srgb, ${tileColor(inst.name)} 72%, #000))` }">{{ (inst.name[0] ?? "?").toUpperCase() }}</div>
+      <button class="tile" title="Change icon" @click="iconOpen = true"><InstanceIcon :inst="inst" :size="60" :radius="12" /></button>
       <div class="grow">
         <h2>{{ inst.name }}</h2>
         <div class="muted">{{ kindLabel(inst.kind) }} {{ inst.version }}  •  {{ info?.jar_ready ? "jar ready" : "jar not downloaded" }}  •  {{ inst.max_ram }} MB</div>
@@ -238,6 +241,7 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
     <div v-else class="card"><pre class="logs">{{ logs.join("\n") || "No logs yet." }}</pre></div>
 
     <Modal v-if="detail" :title="detail.title" @close="detail = null"><p class="muted">{{ detail.desc }}</p></Modal>
+    <IconPicker v-if="iconOpen" :inst="inst" @close="iconOpen = false" @changed="(i) => (inst = i)" />
     <InstanceSettings v-if="setOpen" :inst="inst" :running="state !== undefined" @close="setOpen = false; refresh()" @duplicated="afterDup" @deleted="afterDel" />
     <PackPick v-if="packOpen" :project="inst.modpack_id" :update="id" @close="packOpen = false" />
   </div>
@@ -247,7 +251,8 @@ const worldSub = (w: World) => [w.seed ? `Seed ${w.seed}` : "", w.version ?? "",
 <style scoped>
 .head { gap: 14px; }
 h2 { margin: 0; }
-.tile { width: 60px; height: 60px; border-radius: 12px; display: grid; place-items: center; font-size: 30px; color: var(--on-accent); flex: none; }
+.tile { padding: 0; border: 0; background: none; border-radius: 12px; cursor: pointer; flex: none; transition: transform .12s, box-shadow .12s; }
+.tile:hover { transform: scale(1.05); box-shadow: 0 0 0 2px var(--accent-dim); }
 .big { height: 46px; min-width: 140px; font-size: 18px; border-radius: 14px; }
 .big.sq { min-width: 46px; width: 46px; padding: 0; }
 hr { width: 100%; border: 0; border-top: 1px solid var(--card-hover); margin: 4px 0; }

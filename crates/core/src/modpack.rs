@@ -264,6 +264,7 @@ fn execute(src: Source, update: Option<store::Instance>, env: &Env, dl: u64) -> 
         java: "java".into(),
         modpack_id: String::new(),
         modpack_version: String::new(),
+        icon: store::random_icon(),
         extra: Default::default(),
     });
     inst.version = pack.mc.clone();

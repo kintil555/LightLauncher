@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from "vue-router";
 import { app } from "../app";
+import InstanceIcon from "../components/InstanceIcon.vue";
 import InstanceThumb from "../components/InstanceThumb.vue";
 import { ellipsize, loaderLabel, tileColor } from "../lib/format";
 
@@ -17,7 +18,7 @@ const sub = (i: { loader: string; kind: string; version: string }) => `${i.loade
       <article v-for="i in app.instances" :key="i.id" class="tile" :style="{ '--t': tileColor(i.name) }" @click="router.push(`/instances/${i.id}`)">
         <InstanceThumb :id="i.id" />
         <div class="row info">
-          <div class="lt" :style="{ background: `linear-gradient(135deg, ${tileColor(i.name)}, color-mix(in srgb, ${tileColor(i.name)} 72%, #000))` }">{{ (i.name[0] ?? "?").toUpperCase() }}</div>
+          <InstanceIcon :inst="i" :size="64" :radius="13" />
           <div class="grow"><div class="nm">{{ ellipsize(i.name, 13) }}</div><div class="muted">{{ sub(i) }}</div></div>
           <span v-if="i.id in app.busy" class="ok">{{ app.busy[i.id] ? "Running" : "Preparing…" }}</span>
         </div>
@@ -31,6 +32,5 @@ const sub = (i: { loader: string; kind: string; version: string }) => `${i.loade
 .tile { border-radius: 14px; overflow: hidden; cursor: pointer; border: 1px solid var(--card-hover); background: color-mix(in srgb, var(--card) 83%, var(--t)); transition: background .12s, border-color .12s; }
 .tile:hover { border-color: var(--accent-dim); background: color-mix(in srgb, var(--card) 70%, var(--t)); }
 .info { padding: 20px; gap: 16px; height: 104px; }
-.lt { width: 64px; height: 64px; border-radius: 13px; display: grid; place-items: center; color: var(--on-accent); font-size: 32px; flex: none; }
 .nm { font-size: 18px; }
 </style>

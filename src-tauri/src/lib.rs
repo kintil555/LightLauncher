@@ -213,6 +213,7 @@ async fn create_instance(
         modpack_version: String::new(),
         max_ram: 2048,
         java: "java".into(),
+        icon: store::random_icon(),
         extra: Default::default(),
     };
     let _ = std::fs::create_dir_all(store::instance_dir(&inst.id).join("mods"));
@@ -275,6 +276,34 @@ fn update_instance(inst: store::Instance) -> Result<(), String> {
     *slot = inst;
     store::save(&all);
     Ok(())
+}
+
+/// Sets an instance icon: `builtin:<name>`, `custom` with `path` (an image file), or `""` (letter tile).
+#[tauri::command(async)]
+fn set_instance_icon(id: String, icon: String, path: Option<String>) -> Result<store::Instance, String> {
+    match icon.as_str() {
+        "custom" => store::set_custom_icon(&id, std::path::Path::new(path.as_deref().ok_or("No image picked")?))?,
+        "" => store::remove_custom_icon(&id),
+        b if b.strip_prefix("builtin:").is_some_and(|n| store::ICONS.contains(&n)) => store::remove_custom_icon(&id),
+        _ => return Err("Unknown icon".into()),
+    }
+    let mut all = store::load();
+    let slot = all.iter_mut().find(|i| i.id == id).ok_or("Instance not found")?;
+    slot.icon = icon;
+    let out = slot.clone();
+    store::save(&all);
+    Ok(out)
+}
+
+/// Custom instance icon as a data URL (`None` when the instance has none).
+#[tauri::command(async)]
+fn instance_icon(id: String) -> Option<String> {
+    store::custom_icon_data(&id)
+}
+
+#[tauri::command]
+fn instance_icons() -> Vec<&'static str> {
+    store::ICONS.to_vec()
 }
 
 #[tauri::command(async)]
@@ -1212,6 +1241,9 @@ pub fn run() {
             list_instances,
             create_instance,
             update_instance,
+            set_instance_icon,
+            instance_icon,
+            instance_icons,
             reinstall_instance,
             delete_instance,
             duplicate_instance,

@@ -21,6 +21,8 @@ export interface LaunchOpts {
 export interface Instance {
   id: string; name: string; version: string; kind: string; loader: string; loader_version: string;
   modpack_id: string; modpack_version: string; max_ram: number; java: string;
+  /** "" = letter tile, "builtin:<name>", or "custom" (image in the instance folder) */
+  icon?: string;
   // flattened LaunchOpts
   [k: string]: unknown;
 }
@@ -43,6 +45,9 @@ export const listInstances = () => invoke<Instance[]>("list_instances");
 export const createInstance = (name: string, version: string, kind: string, loader: string, loaderVersion: string) =>
   invoke<Instance>("create_instance", { name, version, kind, loader, loaderVersion });
 export const updateInstance = (inst: Instance) => invoke<void>("update_instance", { inst });
+export const setInstanceIcon = (id: string, icon: string, path?: string) => invoke<Instance>("set_instance_icon", { id, icon, path: path ?? null });
+export const instanceIcon = (id: string) => invoke<string | null>("instance_icon", { id });
+export const instanceIcons = () => invoke<string[]>("instance_icons");
 export const deleteInstance = (id: string) => invoke<void>("delete_instance", { id });
 export const duplicateInstance = (id: string) => invoke<Instance>("duplicate_instance", { id });
 export const play = (id: string) => invoke<void>("play", { id });
@@ -67,11 +72,15 @@ export const saveSettings = (s: Settings) => invoke<void>("save_settings", { s }
 /** Calls `fn` on mount and whenever the backend emits `progress` (throttled to 10/s by the shell). */
 export function onProgress(fn: () => void) {
   let off: (() => void) | undefined;
+  let alive = true;
   onMounted(async () => {
     fn();
-    off = await listen("progress", fn);
+    const un = await listen("progress", fn);
+    // unmounted while `listen` was pending: drop it now, or the listener (and the component it holds) leaks
+    if (alive) off = un;
+    else un();
   });
-  onUnmounted(() => off?.());
+  onUnmounted(() => { alive = false; off?.(); });
 }
 
 export interface GalleryImage { url: string; title: string; desc: string }

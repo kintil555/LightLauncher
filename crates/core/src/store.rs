@@ -57,8 +57,73 @@ pub struct Instance {
     pub max_ram: u32,
     #[serde(default = "d_java")]
     pub java: String,
+    /// `""` = letter tile (instances made before icons), `"builtin:<name>"` = one of [`ICONS`],
+    /// `"custom"` = the image file [`custom_icon`] in the instance folder.
+    #[serde(default)]
+    pub icon: String,
     #[serde(default, flatten)]
     pub extra: LaunchOpts,
+}
+
+/// Built-in instance icons (`ui/public/instance-icons/<name>.png`, Ore UI set from PrismLauncher/Themes, MIT).
+pub const ICONS: &[&str] = &[
+    "minecraft", "worlds", "server", "star", "cat", "launcher", "packages", "resourcepacks", "shaderpacks",
+    "datapacks", "java", "jarmods", "loadermods", "coremods", "centralmods", "friends", "screenshots", "tag",
+];
+const ICON_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
+/// Biggest custom icon accepted (it is sent to the UI as a data URL).
+const ICON_MAX: u64 = 2 * 1024 * 1024;
+
+/// A random built-in icon for a new instance.
+pub fn random_icon() -> String {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as u64 ^ d.as_secs()).unwrap_or(0);
+    // splitmix64 step so consecutive creations do not land on neighbouring icons
+    let mut z = n.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    format!("builtin:{}", ICONS[((z ^ (z >> 31)) % ICONS.len() as u64) as usize])
+}
+
+/// The custom icon file of an instance, if one was set.
+pub fn custom_icon(id: &str) -> Option<PathBuf> {
+    let dir = instance_dir(id);
+    ICON_EXTS.iter().map(|e| dir.join(format!("icon.{e}"))).find(|p| p.is_file())
+}
+
+/// Copies `src` into the instance folder as its icon (replacing an older one).
+pub fn set_custom_icon(id: &str, src: &Path) -> Result<(), String> {
+    let ext = src.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).filter(|e| ICON_EXTS.contains(&e.as_str())).ok_or("Pick a PNG, JPG, WEBP or GIF image")?;
+    let len = std::fs::metadata(src).map_err(|e| e.to_string())?.len();
+    if len > ICON_MAX {
+        return Err("Image is too big (max 2 MB)".into());
+    }
+    remove_custom_icon(id);
+    let dir = instance_dir(id);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::copy(src, dir.join(format!("icon.{ext}"))).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn remove_custom_icon(id: &str) {
+    while let Some(p) = custom_icon(id) {
+        if std::fs::remove_file(p).is_err() {
+            break;
+        }
+    }
+}
+
+/// The custom icon as a `data:` URL for the UI.
+pub fn custom_icon_data(id: &str) -> Option<String> {
+    use base64::Engine;
+    let p = custom_icon(id)?;
+    let mime = match p.extension()?.to_str()? {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    };
+    let bytes = std::fs::read(p).ok()?;
+    Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
 }
 
 /// Recursively copies a folder (instance duplication).
