@@ -38,7 +38,7 @@ function lensMap(w: number, h: number, r: number, bezel: number): string {
       let vx = 0, vy = 0;
       if (depth >= 0 && depth < bezel) {
         const t = depth / bezel;
-        const mag = 1 - Math.sqrt(1 - (1 - t) * (1 - t)); // squircle bezel: steep at the rim, flat inside
+        const mag = Math.pow(1 - t, 1.5); // convex lens: strong at the rim, easing smoothly to zero (no hard step inside)
         let nx: number, ny: number;
         if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy) || 1; nx = (qx / l) * Math.sign(px); ny = (qy / l) * Math.sign(py); }
         else if (qx > qy) { nx = Math.sign(px); ny = 0; }
@@ -68,8 +68,8 @@ function build(e: Entry) {
   if (w < 24 || h < 24 || w * h > 1_400_000) return;
   const cs = getComputedStyle(el);
   const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, w / 2, h / 2);
-  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 58 : Math.min(h * 0.46, 30), Math.min(w, h) / 2 - 1));
-  const scale = el.matches(THICK) ? 200 : Math.min(96, h * 1.25); // max sample offset = scale / 2 px
+  const bezel = Math.max(6, Math.min(el.matches(THICK) ? 90 : 34, Math.min(w, h) * 0.36));
+  const scale = Math.min(bezel * 3, Math.min(w, h) * 0.9); // max sample offset = scale / 2 px
   const id = e.filter?.id ?? `lg${++uid}`;
   const f = e.filter ?? document.createElementNS(NS, "filter");
   f.id = id;
