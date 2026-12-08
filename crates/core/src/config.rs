@@ -19,7 +19,7 @@ pub const MICROSOFT_CLIENT_ID: &str = "00000000402b5328";
 pub const CURSEFORGE_API_KEY: &str = "$2a$10$.4F3jIbmUyXZPWC/svOhxe8RzDCGevs4.qHN0boRL7tbGd6lOBu1m";
 /// Discord application ID (not a secret) from https://discord.com/developers/applications.
 /// Empty = Rich Presence is off.
-pub const DISCORD_APP_ID: &str = "";
+pub const DISCORD_APP_ID: &str = "1579833340721107046";
 // Don't commit real values if the repo is public; use env / config.json / build-time vars instead.
 // -------------------------------------------------------------------------------------------
 
