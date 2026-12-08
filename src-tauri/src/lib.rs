@@ -851,6 +851,27 @@ fn map_url_ok(u: &tauri::Url) -> bool {
     u.scheme() == "about" || (u.scheme() == "https" && matches!(u.host_str(), Some("wkd.gg") | Some("www.wkd.gg")))
 }
 
+/// Same trick as the Modrinth App's ads webview (`apps/app/src/api/ads.rs`): Tauri's `hide()` alone leaves the
+/// WebView2 controller alive and able to keep input focus, so the main UI can stop receiving clicks. Toggling the
+/// controller's own visibility (and parking the view off-screen) releases it for real.
+fn set_webview_visible<R: tauri::Runtime>(webview: &tauri::Webview<R>, visible: bool) {
+    #[cfg(not(windows))]
+    {
+        let _ = visible;
+    }
+    let _ = webview.with_webview(move |wv| {
+        #[cfg(windows)]
+        {
+            let controller = wv.controller();
+            unsafe { controller.SetIsVisible(visible) }.ok();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (&wv, visible);
+        }
+    });
+}
+
 /// Shows the WKD map as a child webview over the given rectangle (CSS px, relative to the window).
 #[tauri::command]
 fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
@@ -868,18 +889,28 @@ fn map_show(app: AppHandle, url: String, x: f64, y: f64, w: f64, h: f64) -> Resu
         if !same_page || wv.url().map(|c| c.fragment() != target.fragment()).unwrap_or(true) {
             wv.navigate(target).map_err(|e| e.to_string())?;
         }
-        wv.show().map_err(|e| e.to_string())
+        wv.show().map_err(|e| e.to_string())?;
+        set_webview_visible(&wv, true);
+        Ok(())
     } else {
         let win = app.get_window("main").ok_or("No main window")?;
         let b = WebviewBuilder::new("map", WebviewUrl::External(target)).initialization_script(MAP_INIT_JS).on_navigation(map_url_ok);
-        win.add_child(b, pos, size).map(|_| ()).map_err(|e| e.to_string())
+        let wv = win.add_child(b, pos, size).map_err(|e| e.to_string())?;
+        set_webview_visible(&wv, true);
+        Ok(())
     }
 }
 
+/// Hides the map and hands input focus back to the main webview.
 #[tauri::command]
 fn map_hide(app: AppHandle) {
     if let Some(wv) = app.get_webview("map") {
+        let _ = wv.set_position(tauri::PhysicalPosition::new(-10000, -10000));
         let _ = wv.hide();
+        set_webview_visible(&wv, false);
+    }
+    if let Some(main) = app.get_webview("main") {
+        let _ = main.set_focus();
     }
 }
 
