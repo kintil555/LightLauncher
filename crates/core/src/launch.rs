@@ -478,7 +478,7 @@ fn run(
     let child = Arc::new(Mutex::new(child));
     running.lock().unwrap().insert(inst.id.clone(), Some(child.clone()));
     ctx.request_repaint();
-    // cleared when this function returns (the game has exited)
+    // back to the idle presence when the game exits
     let presence = crate::discord::Presence::start(crate::discord::Game {
         game_dir: game_dir.clone(),
         version: inst.version.clone(),
