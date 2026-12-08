@@ -168,10 +168,16 @@ fn write_card(world: &Path, root: &str, head: &[u8], file: File) -> Result<(), S
             zip.add_directory(name, SimpleFileOptions::default()).map_err(err)?;
             continue;
         }
-        // region files and .dat files are already compressed
-        let packed = [".mca", ".mcc", ".mcr", ".dat", ".dat_old", ".png"].iter().any(|x| name.ends_with(x));
-        let method = if packed { CompressionMethod::Stored } else { CompressionMethod::Deflated };
-        zip.start_file(name, SimpleFileOptions::default().compression_method(method)).map_err(err)?;
+        // .dat (gzip) and .png are already compressed. Region files (.mca/.mcc/.mcr) are not stored:
+        // their chunks are zlib data, but every chunk is padded to 4 KiB sectors and the padding
+        // deflates to almost nothing, so Deflate shrinks them a lot.
+        let packed = [".dat", ".dat_old", ".png"].iter().any(|x| name.ends_with(x));
+        let opts = if packed {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored)
+        } else {
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated).compression_level(Some(9))
+        };
+        zip.start_file(name, opts).map_err(err)?;
         std::io::copy(&mut File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?, &mut zip).map_err(err)?;
     }
     let mut out = zip.finish().map_err(err)?;
