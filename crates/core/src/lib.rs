@@ -4,6 +4,7 @@ pub mod auth;
 pub mod config;
 pub mod content;
 pub mod curseforge;
+pub mod discord;
 pub mod files;
 pub mod html;
 pub mod hub;

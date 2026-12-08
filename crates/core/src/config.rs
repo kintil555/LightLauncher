@@ -17,6 +17,9 @@ use std::path::PathBuf;
 pub const MICROSOFT_CLIENT_ID: &str = "00000000402b5328";
 /// CurseForge API key from https://console.curseforge.com. Empty = not set.
 pub const CURSEFORGE_API_KEY: &str = "$2a$10$.4F3jIbmUyXZPWC/svOhxe8RzDCGevs4.qHN0boRL7tbGd6lOBu1m";
+/// Discord application ID (not a secret) from https://discord.com/developers/applications.
+/// Empty = Rich Presence is off.
+pub const DISCORD_APP_ID: &str = "";
 // Don't commit real values if the repo is public; use env / config.json / build-time vars instead.
 // -------------------------------------------------------------------------------------------
 
@@ -51,6 +54,13 @@ const BUILD_TOKEN_URL: Option<&str> = match option_env!("EMERALDLAUNCHER_TOKEN_U
     Some(v) => Some(v),
     None => option_env!("LIGHTLAUNCHER_TOKEN_URL"),
 };
+
+const BUILD_DISCORD_APP_ID: Option<&str> = option_env!("EMERALDLAUNCHER_DISCORD_APP_ID");
+
+/// Build-time `EMERALDLAUNCHER_DISCORD_APP_ID`, else the constant above.
+pub fn discord_app_id() -> String {
+    BUILD_DISCORD_APP_ID.filter(|v| !v.trim().is_empty()).unwrap_or(DISCORD_APP_ID).trim().to_string()
+}
 
 pub const DEFAULT_SCOPE: &str = "XboxLive.signin offline_access";
 pub const DEFAULT_AUTH_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";

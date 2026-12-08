@@ -401,6 +401,8 @@ fn run(
             (OFFLINE.0.into(), OFFLINE.1.into(), OFFLINE.2.into(), OFFLINE.3.into())
         }
     };
+    let rpc_player = pname.clone();
+    let rpc_uuid = (ptype == "msa").then(|| puuid.clone());
     let mut map: HashMap<&str, String> = HashMap::new();
     map.insert("auth_player_name", pname);
     map.insert("version_name", version_name);
@@ -476,18 +478,29 @@ fn run(
     let child = Arc::new(Mutex::new(child));
     running.lock().unwrap().insert(inst.id.clone(), Some(child.clone()));
     ctx.request_repaint();
-    fn pump(r: Option<impl Read + Send + 'static>, log: impl Fn(String) + Send + 'static) {
+    // cleared when this function returns (the game has exited)
+    let presence = crate::discord::Presence::start(crate::discord::Game {
+        game_dir: game_dir.clone(),
+        version: inst.version.clone(),
+        loader: inst.loader.clone(),
+        loader_version: inst.loader_version.clone(),
+        player: rpc_player,
+        uuid: rpc_uuid,
+    });
+    fn pump(r: Option<impl Read + Send + 'static>, log: impl Fn(String) + Send + 'static, feed: crate::discord::Feed) {
         if let Some(r) = r {
             std::thread::spawn(move || {
                 use std::io::BufRead;
                 for line in BufReader::new(r).split(b'\n').flatten() {
-                    log(String::from_utf8_lossy(&line).trim_end().to_string());
+                    let text = String::from_utf8_lossy(&line).trim_end().to_string();
+                    feed.line(&text);
+                    log(text);
                 }
             });
         }
     }
-    pump(out, log.clone());
-    pump(errp, log.clone());
+    pump(out, log.clone(), presence.feed());
+    pump(errp, log.clone(), presence.feed());
     loop {
         std::thread::sleep(std::time::Duration::from_millis(500));
         let st = child.lock().unwrap().try_wait();
@@ -503,6 +516,7 @@ fn run(
             }
         }
     }
+    drop(presence);
     running.lock().unwrap().remove(&inst.id);
     ctx.request_repaint();
     if let Err(e) = run_hook("post-exit", &o.post_exit, inst, &game_dir, log) {
