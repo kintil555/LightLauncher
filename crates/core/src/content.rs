@@ -127,6 +127,36 @@ pub fn install_ver(inst: store::Instance, project: String, version: Option<Strin
     });
 }
 
+/// Modrinth project id -> files of that project already in the given content folders (SHA-1 lookup, best effort).
+fn installed_projects(base: &std::path::Path, folders: &[&str]) -> std::collections::HashMap<String, Vec<PathBuf>> {
+    let mut by_hash: std::collections::HashMap<String, PathBuf> = std::collections::HashMap::new();
+    let mut done: HashSet<&str> = HashSet::new();
+    for f in folders {
+        if !done.insert(*f) {
+            continue;
+        }
+        let dir = base.join(f);
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() || e.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            if let Ok(h) = modrinth::sha1_of(&p) {
+                by_hash.insert(h, p);
+            }
+        }
+    }
+    let hashes: Vec<String> = by_hash.keys().cloned().collect();
+    let mut out: std::collections::HashMap<String, Vec<PathBuf>> = std::collections::HashMap::new();
+    for (h, v) in modrinth::versions_by_hashes(&hashes).unwrap_or_default() {
+        if let Some(p) = by_hash.remove(&h) {
+            out.entry(v.project).or_default().push(p);
+        }
+    }
+    out
+}
+
 fn latest(project: &str, inst: &store::Instance, loaders: &[&str]) -> Result<Version, String> {
     let list = hub::versions(project, Some(&inst.version), loaders)?;
     modrinth::pick(&list).ok_or_else(|| {
@@ -155,8 +185,15 @@ fn run(
     let mut queue: Vec<(String, Option<String>, u8, &str)> = vec![(project.to_string(), version.map(String::from), 0, ptype)];
     let mut jobs: Vec<(String, PathBuf)> = Vec::new();
     let mut checks: Vec<(PathBuf, Option<String>)> = Vec::new();
+    // older files of the same project, removed once the new one is in (updates, reinstalling another version)
+    let mut stale: Vec<PathBuf> = Vec::new();
+    let installed = installed_projects(&base, &[folder(ptype), "mods"]);
     while let Some((p, vid, depth, ty)) = queue.pop() {
         if !seen.insert(p.clone()) {
+            continue;
+        }
+        // a required dependency that is already installed (any version) is kept, not downloaded a second time
+        if depth > 0 && installed.contains_key(&p) {
             continue;
         }
         let v = match &vid {
@@ -176,6 +213,18 @@ fn run(
                 }
             }
         }
+        if depth == 0 {
+            let mut off = dest.clone().into_os_string();
+            off.push(".disabled");
+            let off = PathBuf::from(off);
+            for id in [p.as_str(), v.project.as_str()] {
+                for old in installed.get(id).into_iter().flatten() {
+                    if *old != dest && *old != off && !stale.contains(old) {
+                        stale.push(old.clone());
+                    }
+                }
+            }
+        }
         checks.push((dest.clone(), v.sha1.clone()));
         jobs.push((v.url, dest));
     }
@@ -184,6 +233,11 @@ fn run(
     for (p, s) in &checks {
         files::verify(p, s)?;
         log(format!("Installed {}", p.file_name().and_then(|n| n.to_str()).unwrap_or("file")));
+    }
+    for old in &stale {
+        if std::fs::remove_file(old).is_ok() {
+            log(format!("Removed old {}", old.file_name().and_then(|n| n.to_str()).unwrap_or("file")));
+        }
     }
     // update: drop the old file (keeping a disabled mod disabled)
     if let (Some(old), Some(new)) = (replace, first) {
