@@ -1,18 +1,18 @@
 <script setup lang="ts">
 import Icon from "../components/Icon.vue";
 import { computed, ref, watch } from "vue";
-import { useRoute } from "vue-router";
-import { openUrl, projectInfo, projectVersionsAll, versionLabel, type ProjectInfo, type ProjVersion } from "../api";
+import { useRoute, useRouter } from "vue-router";
+import { openUrl, projectInfo, type ProjectInfo } from "../api";
 import Description from "../components/Description.vue";
 import InstallPick from "../components/InstallPick.vue";
 import PackPick from "../components/PackPick.vue";
 import { fmtNum, loaderLabel } from "../lib/format";
 
 const route = useRoute();
+const router = useRouter();
 const id = computed(() => String(route.params.id));
 const title = computed(() => String(route.query.title ?? ""));
 const info = ref<ProjectInfo | null>(null);
-const versions = ref<ProjVersion[] | null>(null);
 const error = ref("");
 const tab = ref<"desc" | "gallery" | "versions">("desc");
 const note = ref("");
@@ -21,12 +21,10 @@ const packPick = ref(false);
 
 watch(id, async () => {
   info.value = null;
-  versions.value = null;
   error.value = "";
   tab.value = "desc";
   try {
     info.value = await projectInfo(id.value);
-    versions.value = await projectVersionsAll(id.value).catch(() => []);
   } catch (e) {
     error.value = String(e);
   }
@@ -37,39 +35,46 @@ const downloads = computed(() => Number(route.query.downloads ?? 0));
 const icon = computed(() => String(route.query.icon ?? ""));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const members = computed(() => (info.value?.members as [string, string][] | undefined) ?? []);
+const local = computed(() => id.value.startsWith("local:"));
+const source = computed(() => (id.value.startsWith("cf:") ? "CurseForge" : "Modrinth"));
+const mcText = (v: string[]) => [...v].reverse().slice(0, 4).join(", ") + (v.length > 4 ? ` +${v.length - 4}` : "");
 const ptype = computed(() => String(route.query.ptype ?? "mod"));
 </script>
 
 <template>
   <div>
-    <div v-if="title" class="row phead">
-      <img v-if="icon" :src="icon" width="72" height="72" class="pic" alt="" />
+    <button class="btn back" @click="router.back()">‹  Back</button>
+    <div class="card phead">
+      <img v-if="icon" :src="icon" width="80" height="80" class="pic" alt="" />
+      <div v-else class="pic ph">{{ (title[0] ?? "?").toUpperCase() }}</div>
       <div class="grow">
         <h2>{{ title }}</h2>
         <div v-if="desc" class="muted">{{ desc }}</div>
-        <div class="muted s">{{ author ? `by ${author}  •  ` : "" }}<template v-if="downloads"><Icon n="download" :size="12" /> {{ fmtNum(downloads) }}  •  </template>{{ info?.categories?.join(", ") }}</div>
+        <div v-if="!local" class="muted s">{{ author ? `by ${author}  •  ` : "" }}{{ fmtNum(downloads) }} downloads<template v-if="info">  •  {{ fmtNum(info.followers) }} followers</template>  •  {{ source }}</div>
+        <div v-if="info?.categories.length" class="tags"><span v-for="c in info.categories.slice(0, 8)" :key="c" class="tag">{{ c }}</span></div>
       </div>
+      <button v-if="!local" class="btn accent install" @click="ptype === 'modpack' ? (packPick = true) : (pick = true)"><Icon n="download" :size="16" />Install</button>
     </div>
     <p v-if="error" class="err">{{ error }}</p>
-    <p v-else-if="!info" class="muted">Loading…</p>
+    <p v-else-if="!info" class="muted">Loading description…</p>
     <div v-else class="layout">
       <div>
         <div class="tabs-row">
           <button class="chip" :class="{ on: tab === 'desc' }" @click="tab = 'desc'">Description</button>
           <button v-if="info.gallery.length" class="chip" :class="{ on: tab === 'gallery' }" @click="tab = 'gallery'">Gallery ({{ info.gallery.length }})</button>
-          <button v-if="versions?.length" class="chip" :class="{ on: tab === 'versions' }" @click="tab = 'versions'">Versions ({{ versions?.length ?? "…" }})</button>
-          <span class="grow" />
-          <button class="btn accent" @click="ptype === 'modpack' ? (packPick = true) : (pick = true)"><Icon n="download" :size="16" />Install</button>
+          <button v-if="info.versions.length" class="chip" :class="{ on: tab === 'versions' }" @click="tab = 'versions'">Versions ({{ info.versions.length }})</button>
         </div>
         <p v-if="note" class="ok">{{ note }}</p>
-        <div v-if="tab === 'desc'" class="card"><Description :source="info.body" /></div>
+        <div v-if="tab === 'desc'" class="card"><Description v-if="info.body.trim()" :source="info.body" /><span v-else class="muted">No description.</span></div>
         <div v-else-if="tab === 'gallery'" class="gal">
-          <figure v-for="g in info.gallery" :key="g.url" class="card"><img :src="g.url" loading="lazy" alt="" /><figcaption v-if="g.title">{{ g.title }}</figcaption></figure>
-          <p v-if="!info.gallery.length" class="muted">No images.</p>
+          <figure v-for="g in info.gallery" :key="g.url" class="card"><img :src="g.url" loading="lazy" alt="" /><figcaption v-if="g.title">{{ g.title }}</figcaption><div v-if="g.desc" class="muted s">{{ g.desc }}</div></figure>
         </div>
-        <div v-else class="card">
-          <p v-if="!versions" class="muted">Loading…</p>
-          <div v-for="v in versions" :key="v.id" class="row ver"><span class="grow">{{ versionLabel(v) }}</span><span class="muted">{{ v.vtype }}</span></div>
+        <div v-else class="stack">
+          <div v-for="(v, i) in info.versions" :key="i" class="card">
+            <div class="row"><span class="grow">{{ v.name || v.number }}</span><span class="s" :class="'vt-' + v.vtype">{{ cap(v.vtype) }}</span></div>
+            <div class="muted s">{{ v.number }}  •  {{ v.loaders.map(loaderLabel).join(", ") }}  •  {{ mcText(v.game_versions) }}</div>
+            <div class="muted s">{{ fmtNum(v.downloads) }} downloads  •  {{ v.date }}</div>
+          </div>
         </div>
       </div>
       <aside class="stack">
@@ -105,13 +110,19 @@ const ptype = computed(() => String(route.query.ptype ?? "mod"));
 </template>
 
 <style scoped>
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 16px; align-items: start; }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: 16px; align-items: start; }
 .gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .gal img { width: 100%; border-radius: 8px; }
-.ver { padding: 4px 0; }
+.back { margin-bottom: 8px; }
+.vt-release { color: var(--accent); }
+.vt-beta { color: rgb(255, 170, 60); }
+.vt-alpha { color: var(--danger); }
+.install { width: 130px; height: 38px; flex: none; align-self: center; font-size: 15px; }
+.ph { width: 80px; height: 80px; display: grid; place-items: center; font-size: 34px; background: var(--card-hover); flex: none; }
 h2 { margin: 0 0 4px; }
-.phead { gap: 14px; margin-bottom: 10px; }
-.pic { border-radius: 14px; image-rendering: auto; }
+.phead { display: flex; align-items: flex-start; gap: 16px; margin-bottom: 10px; }
+.phead .grow { min-width: 0; display: grid; gap: 5px; }
+.pic { border-radius: 14px; object-fit: cover; flex: none; }
 .s { font-size: 12.5px; }
 .acc { color: var(--accent); font-weight: 500; }
 .sub { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }

@@ -72,6 +72,7 @@ export interface ProjectInfo {
   body: string; categories: string[]; loaders: string[]; game_versions: string[]; license: string;
   followers: number; published: string; updated: string; env: string; links: [string, string][];
   client: string; server: string; donations: [string, string][]; gallery: GalleryImage[];
+  versions: { name: string; number: string; vtype: string; game_versions: string[]; loaders: string[]; downloads: number; date: string }[];
   [k: string]: unknown;
 }
 export const projectInfo = (id: string) => invoke<ProjectInfo>("project_info", { id });
