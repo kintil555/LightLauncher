@@ -1051,6 +1051,28 @@ fn sync_webview_visibility(app: &AppHandle, win: &tauri::Window, was_minimized: 
     }
 }
 
+/// Windows native glass (window-vibrancy): Mica on Windows 11, Acrylic fallback on Windows 10. Returns whether an
+/// effect is on, so the UI only turns its own background transparent when something real shows behind it.
+#[tauri::command]
+fn set_win_glass(app: AppHandle, on: bool) -> bool {
+    #[cfg(windows)]
+    {
+        let Some(win) = app.get_window("main") else { return false };
+        let _ = window_vibrancy::clear_mica(&win);
+        let _ = window_vibrancy::clear_acrylic(&win);
+        if !on {
+            return false;
+        }
+        window_vibrancy::apply_mica(&win, Some(true)).is_ok()
+            || window_vibrancy::apply_acrylic(&win, Some((16, 18, 36, 140))).is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, on);
+        false
+    }
+}
+
 /// Like Modrinth's `show_window`: the window starts hidden and is shown (and focused, once) after Vue has mounted.
 #[tauri::command]
 fn show_window(app: AppHandle) {
@@ -1163,6 +1185,7 @@ pub fn run() {
             account_state,
             login_start,
             login_webview,
+            set_win_glass,
             login_cancel,
             sign_out,
             skins_list,

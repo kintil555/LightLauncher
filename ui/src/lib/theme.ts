@@ -1,4 +1,5 @@
 // Look preferences (accent, frosted glass, dock layout), ported from src/theme.rs of the egui app.
+import { invoke } from "@tauri-apps/api/core";
 import { setLiquidGlassEffect } from "tauri-plugin-liquid-glass-api";
 import type { Settings } from "../api";
 
@@ -24,20 +25,27 @@ export function applyTheme(s: Settings) {
   void applyNativeGlass(s.glass);
 }
 
-// macOS only (tauri-plugin-liquid-glass): the transparent window gets real Liquid Glass (macOS 26) or vibrancy
-// behind the web content; the CSS wallpaper is dropped so it shows. Other platforms keep the CSS frosted glass.
-const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent);
+// Native glass behind the transparent window: macOS → Liquid Glass (tauri-plugin-liquid-glass, macOS 26, vibrancy
+// fallback); Windows → Mica / Acrylic (window-vibrancy). When it is on, the CSS wallpaper is dropped so it shows.
+const UA = navigator.platform || navigator.userAgent;
+const IS_MAC = /Mac/i.test(UA);
+const IS_WIN = /Win/i.test(UA);
 let nativeOn: boolean | null = null;
 async function applyNativeGlass(on: boolean) {
-  if (!IS_MAC || nativeOn === on) return;
+  if ((!IS_MAC && !IS_WIN) || nativeOn === on) return;
   nativeOn = on;
+  let shown = false;
   try {
-    await setLiquidGlassEffect(on ? { cornerRadius: 12, tintColor: "#10122440" } : { enabled: false });
-    document.documentElement.classList.toggle("native-glass", on);
+    if (IS_MAC) {
+      await setLiquidGlassEffect(on ? { cornerRadius: 12, tintColor: "#10122440" } : { enabled: false });
+      shown = on;
+    } else {
+      shown = await invoke<boolean>("set_win_glass", { on });
+    }
   } catch {
     nativeOn = null;
-    document.documentElement.classList.remove("native-glass");
   }
+  document.documentElement.classList.toggle("native-glass", shown);
 }
 
 export const rgbToHex = (c: [number, number, number]) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
