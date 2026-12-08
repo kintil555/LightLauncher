@@ -1,25 +1,19 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { skinsList, skinTexture } from "../api";
 import { app } from "../app";
 import HeroHead from "../components/HeroHead.vue";
+import Icon from "../components/Icon.vue";
+import { loadSkins, skins } from "../lib/skins";
 
 const router = useRouter();
-const head = ref<string | null>(null);
+const head = computed(() => (skins.saved.selected ? skins.textures[skins.saved.selected] || null : null));
 const size = ref(300);
-const fit = () => (size.value = Math.max(200, Math.min(360, window.innerHeight - 60 - 66 - 130)));
+const fit = () => (size.value = Math.max(180, Math.min(360, window.innerHeight - 60 - 66 - 170)));
 onMounted(() => { fit(); window.addEventListener("resize", fit); });
 onUnmounted(() => window.removeEventListener("resize", fit));
 
-void (async () => {
-  try {
-    const s = await skinsList();
-    if (s.selected) head.value = await skinTexture(s.selected);
-  } catch {
-    head.value = null;
-  }
-})();
+void loadSkins().catch((e) => (skins.error = String(e)));
 </script>
 
 <template>
@@ -27,6 +21,8 @@ void (async () => {
     <div class="tag">{{ app.acc.account?.name ?? "Guest" }}</div>
     <HeroHead :src="head" :size="size" @click="router.push('/skins')" />
     <div class="muted hint">Click the head to customize your skin</div>
+    <button class="btn" @click="router.push('/skins')"><Icon n="shirt" :size="16" />Skins</button>
+    <div v-if="skins.error" class="err hint">{{ skins.error }}</div>
   </div>
 </template>
 

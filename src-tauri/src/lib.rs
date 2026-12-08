@@ -369,6 +369,11 @@ fn login_start(app: AppHandle, state: State<'_, AppState>, client_id: String) ->
 }
 
 #[tauri::command]
+fn login_cancel(state: State<'_, AppState>) {
+    *state.auth.lock().unwrap() = auth::Auth::Idle;
+}
+
+#[tauri::command]
 fn sign_out(state: State<'_, AppState>) {
     auth::sign_out(&state.account);
     *state.auth.lock().unwrap() = auth::Auth::Idle;
@@ -878,6 +883,7 @@ pub fn run() {
             import_modpack,
             account_state,
             login_start,
+            login_cancel,
             sign_out,
             skins_list,
             skin_texture,

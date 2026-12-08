@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { reactive, ref } from "vue";
-import { deleteInstance, duplicateInstance, openInstanceFolder, pickFile, testJava, updateInstance, type Instance } from "../api";
+import { onMounted, reactive, ref } from "vue";
+import { deleteInstance, duplicateInstance, instanceInfo, openInstanceFolder, openPath, pickFile, testJava, updateInstance, type InstInfo, type Instance } from "../api";
 import { loaderLabel } from "../lib/format";
 import Icon from "./Icon.vue";
 import Modal from "./Modal.vue";
@@ -8,12 +8,15 @@ import Modal from "./Modal.vue";
 const props = defineProps<{ inst: Instance; running: boolean }>();
 const emit = defineEmits<{ close: []; duplicated: [id: string]; deleted: [] }>();
 
-const TABS = ["General", "Installation", "Window", "Java & memory", "Hooks"];
+const TABS = ["General", "Installation", "Window", "Java and memory", "Launch hooks"];
 const tab = ref(0);
 const f = reactive<Instance>({ ...props.inst });
 const armed = ref(false);
 const msg = ref("");
 const err = ref("");
+const info = ref<InstInfo | null>(null);
+onMounted(async () => (info.value = await instanceInfo(props.inst.id).catch(() => null)));
+const openMods = () => info.value && openPath(`${info.value.dir}${info.value.dir.includes("\\") ? "\\" : "/"}mods`);
 const kindLabel = (k: string) => ({ release: "Release", snapshot: "Snapshot", old_beta: "Beta", old_alpha: "Alpha" } as Record<string, string>)[k] ?? k;
 
 async function run(fn: () => Promise<unknown>) {
@@ -73,6 +76,7 @@ async function del() {
         <h4>Name</h4>
         <input v-model="f.name" class="inp" @blur="save" />
         <h4>Instance folder</h4>
+        <p class="hint">{{ info?.dir }}</p>
         <button class="btn" @click="openInstanceFolder(f.id)"><Icon n="folder" :size="16" />Open folder</button>
         <h4>Duplicate instance</h4>
         <p class="hint">Creates a copy with all files, mods and worlds. It is not linked to the original.</p>
@@ -86,9 +90,10 @@ async function del() {
       <template v-else-if="tab === 1">
         <h4>Platform</h4><div>{{ loaderLabel(f.loader) }}</div>
         <h4>Game version</h4><div>{{ kindLabel(f.kind) }} {{ f.version }}</div>
-        <template v-if="f.loader !== 'vanilla'"><h4>Loader version</h4><div>{{ f.loader_version }}</div></template>
+        <template v-if="f.loader !== 'vanilla'"><h4>Loader version</h4><div>{{ f.loader_version }}  •  {{ info?.loader_installed ? "installed" : "not installed" }}</div></template>
         <template v-if="f.modpack_id"><h4>Modpack</h4><div>{{ f.modpack_id }} • version {{ f.modpack_version }}</div><p class="hint">Update it from the instance page.</p></template>
         <p class="hint">The game version and loader are fixed when an instance is created. Create a new instance to change them.</p>
+        <button class="btn" @click="openMods">Open mods folder</button>
       </template>
 
       <template v-else-if="tab === 2">

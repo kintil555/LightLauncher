@@ -11,6 +11,7 @@ import NewInstance from "./components/NewInstance.vue";
 import SettingsModal from "./components/SettingsModal.vue";
 import UpdateBanner from "./components/UpdateBanner.vue";
 import { ellipsize, loaderIcon, loaderLabel } from "./lib/format";
+import { syncAccount } from "./lib/skins";
 import { labelOf, setupNav, trail } from "./nav";
 
 const route = useRoute();
@@ -20,6 +21,8 @@ const win = getCurrentWindow();
 const menu = ref(false);
 const error = ref("");
 watch(menu, (v) => setOverlay("dockmenu", v));
+// like egui `SkinsUi::poll`: the account's skin is fetched as soon as someone is signed in, on any page
+watch(() => app.acc.account?.uuid, () => void syncAccount(), { immediate: true });
 
 onProgress(() => void refreshApp().catch((e) => (error.value = String(e))));
 onMounted(() => {
@@ -191,7 +194,7 @@ async function toggle() {
 .win { width: 44px; height: 36px; display: grid; place-items: center; border: 0; background: transparent; border-radius: 8px; }
 .win:hover { background: var(--card-hover); }
 .win.close:hover { background: var(--danger); }
-.page { overflow: auto; padding: 26px 32px 110px; min-height: 0; }
+.page { box-sizing: border-box; overflow: auto; padding: 26px 32px 110px; min-height: 0; }
 .page.withbar { padding-bottom: 92px; }
 .fade { position: fixed; left: 0; right: 0; bottom: 0; height: 120px; pointer-events: none; z-index: 5; background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 92%, transparent)); }
 html.glass .fade { display: none; }
