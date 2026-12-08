@@ -1,0 +1,33 @@
+/* Liquid glass (lib/liquidGlass.ts adds .lg / .lg-thick while html.glass is on). !important beats the scoped
+   per-component rules (`html.glass .win`, `.pop`, ...) without touching those files. */
+html.glass .lg {
+  --lg-a: 315deg; /* light from the top-left until the cursor moves */
+  backdrop-filter: var(--lg-bf, blur(18px) saturate(1.6)) !important;
+  -webkit-backdrop-filter: var(--lg-bf, blur(18px) saturate(1.6)) !important;
+  border-color: transparent !important;
+  box-shadow:
+    0 22px 56px rgba(4, 6, 18, .42), 0 3px 10px rgba(4, 6, 18, .22),
+    inset 0 1px 0 rgba(255, 255, 255, .42), inset 1px 0 0 rgba(255, 255, 255, .12),
+    inset 0 -1px 0 rgba(255, 255, 255, .1), inset 0 0 26px rgba(255, 255, 255, .07) !important;
+}
+/* thick glass: clear body, a soft diagonal sheen, no opaque fill */
+html.glass .lg.lg-thick {
+  background:
+    radial-gradient(130% 80% at 8% 0%, rgba(255, 255, 255, .17), transparent 55%),
+    linear-gradient(140deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, .02) 48%, rgba(255, 255, 255, .07)),
+    rgba(14, 17, 34, .46) !important;
+}
+html.glass .lg.lg-thick::after {
+  content: ""; position: absolute; inset: 0; z-index: 3; padding: 1.25px; border-radius: inherit; pointer-events: none;
+  /* two arcs: a bright one facing the light and a weaker one on the far side, like a real bevel */
+  background: conic-gradient(from calc(var(--lg-a) - 90deg), rgba(255, 255, 255, .06) 0%, rgba(255, 255, 255, .95) 25%, rgba(255, 255, 255, .06) 50%, rgba(255, 255, 255, .06) 62%, rgba(255, 255, 255, .5) 75%, rgba(255, 255, 255, .06) 88%, rgba(255, 255, 255, .06) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* title bar + wide dock: glass hairlines instead of a hard border */
+html.glass header.top.lg { background: linear-gradient(rgba(255, 255, 255, .13), rgba(255, 255, 255, .05)) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 -1px 0 rgba(255, 255, 255, .14), 0 8px 24px rgba(4, 6, 18, .25) !important; }
+html.glass .dock.wide.lg { background: linear-gradient(rgba(255, 255, 255, .06), rgba(255, 255, 255, .13)) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .38), 0 -8px 24px rgba(4, 6, 18, .25) !important; }
+/* floating dock buttons: smaller glass pills */
+html.glass .floating .lg { background: linear-gradient(145deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, .05)) !important; box-shadow: 0 8px 22px rgba(4, 6, 18, .32), inset 0 1px 0 rgba(255, 255, 255, .5), inset 0 -1px 0 rgba(255, 255, 255, .12), inset 0 0 14px rgba(255, 255, 255, .08) !important; }
+html.glass .veil { background: rgba(6, 8, 20, .42) !important; }
+@media (prefers-reduced-transparency: reduce) { html.glass .lg { backdrop-filter: blur(24px) !important; -webkit-backdrop-filter: blur(24px) !important; } }
