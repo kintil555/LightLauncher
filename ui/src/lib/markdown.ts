@@ -33,54 +33,65 @@ export function embedUrl(raw: string): string | null {
 
 function makeFrame(src: string): HTMLIFrameElement {
   const f = document.createElement("iframe");
-  f.src = src;
-  f.loading = "lazy";
-  f.referrerPolicy = "strict-origin-when-cross-origin"; // YouTube refuses embeds that send no Referer
-  f.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen";
-  f.allowFullscreen = true;
-  f.title = "Video";
+  // setAttribute (not properties) so every attribute survives serialisation to an HTML string
+  f.setAttribute("src", src);
+  f.setAttribute("loading", "lazy");
+  f.setAttribute("referrerpolicy", "strict-origin-when-cross-origin"); // YouTube refuses embeds that send no Referer
+  f.setAttribute("allow", "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen");
+  f.setAttribute("allowfullscreen", "");
+  f.setAttribute("title", "Video");
   f.className = "video";
   return f;
 }
 
-let hooked = false;
-function installHooks() {
-  if (hooked) return;
-  hooked = true;
-  DOMPurify.addHook("uponSanitizeElement", (node, data) => {
-    if (data.tagName === "iframe" && !embedUrl((node as Element).getAttribute("src") ?? "")) {
-      node.parentNode?.removeChild(node);
-    }
-  });
-  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-    const el = node as Element;
-    // `![](https://youtu.be/...)` is how authors write a video in a markdown description.
-    if (el.nodeName === "IFRAME" || el.nodeName === "IMG") {
-      const src = embedUrl(el.getAttribute("src") ?? "");
-      if (src) el.replaceWith(makeFrame(src));
-      // big GIF banners are common: decode them only when scrolled into view
-      else if (el.nodeName === "IMG") {
-        el.setAttribute("loading", "lazy");
-        el.setAttribute("decoding", "async");
-      }
-    }
-  });
-}
+const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Parsed descriptions are kept (capped) so going back to a mod does not re-run marked + DOMPurify.
 const rendered = new Map<string, string>();
+
+/**
+ * Markdown (+ the HTML Modrinth authors embed) -> safe HTML. Three steps, no sanitizer hooks (a throwing hook used
+ * to make the whole project page render fail and leave the loading skeleton on screen):
+ * 1. video links / iframes become inert `data-embed` placeholders, 2. DOMPurify sanitizes (no iframes survive),
+ * 3. placeholders become YouTube/Vimeo frames rebuilt from the video id only.
+ * Never throws: on any error the description is shown as plain text.
+ */
 export function renderDescription(md: string): string {
   const hit = rendered.get(md);
   if (hit !== undefined) return hit;
-  installHooks();
-  const html = marked.parse(md, { async: false, gfm: true, breaks: false }) as string;
-  const clean = DOMPurify.sanitize(html, {
-    ADD_TAGS: ["iframe"],
-    ADD_ATTR: ["src", "allowfullscreen", "loading", "decoding"],
-    FORBID_TAGS: ["style", "form", "input", "button", "script", "object", "embed"],
-    FORBID_ATTR: ["style"],
-  });
+  let out: string;
+  try {
+    const raw = marked.parse(md, { async: false, gfm: true, breaks: false }) as string;
+    const doc = new DOMParser().parseFromString(raw, "text/html");
+    doc.querySelectorAll("iframe, img").forEach((el) => {
+      const src = embedUrl(el.getAttribute("src") ?? "");
+      if (src) {
+        const ph = doc.createElement("div");
+        ph.setAttribute("data-embed", src);
+        el.replaceWith(ph);
+      } else if (el.tagName === "IMG") {
+        // big GIF banners are common: decode them only when scrolled into view
+        el.setAttribute("loading", "lazy");
+        el.setAttribute("decoding", "async");
+      }
+    });
+    const clean = DOMPurify.sanitize(doc.body.innerHTML, {
+      ADD_ATTR: ["loading", "decoding", "data-embed"],
+      FORBID_TAGS: ["style", "form", "input", "button", "script", "object", "embed", "iframe"],
+      FORBID_ATTR: ["style"],
+    });
+    const tpl = document.createElement("template");
+    tpl.innerHTML = clean;
+    tpl.content.querySelectorAll("[data-embed]").forEach((n) => {
+      const src = embedUrl(n.getAttribute("data-embed") ?? "");
+      if (src) n.replaceWith(makeFrame(src));
+      else n.removeAttribute("data-embed");
+    });
+    out = tpl.innerHTML;
+  } catch {
+    out = `<pre style="white-space:pre-wrap">${esc(md)}</pre>`;
+  }
   if (rendered.size >= 32) rendered.clear();
-  rendered.set(md, clean);
-  return clean;
+  rendered.set(md, out);
+  return out;
 }

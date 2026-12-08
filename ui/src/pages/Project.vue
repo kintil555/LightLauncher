@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import Icon from "../components/Icon.vue";
-import { computed, ref, watch } from "vue";
+import { computed, onErrorCaptured, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { openUrl, projectInfo, projectMembers, projectVersionRows, type ProjectInfo, type VersionRow } from "../api";
 import Description from "../components/Description.vue";
@@ -26,7 +26,15 @@ const team = ref<[string, string][]>([]);
 const rows = ref<VersionRow[] | null>(null);
 const rowsErr = ref("");
 let seq = 0;
-watch(id, async () => {
+const tries = ref(0);
+// A render error used to leave the skeleton up forever with no message; now it shows up and can be retried.
+onErrorCaptured((e) => {
+  error.value = `Could not display this page: ${e instanceof Error ? e.message : String(e)}`;
+  return false;
+});
+const withTimeout = <T,>(p: Promise<T>, ms: number) =>
+  Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("Timed out loading this project. Check your connection.")), ms))]);
+watch([id, tries], async () => {
   const my = ++seq;
   info.value = null;
   rows.value = null;
@@ -36,7 +44,7 @@ watch(id, async () => {
   tab.value = "desc";
   if (local.value) return;
   try {
-    const i = await projectInfo(id.value);
+    const i = await withTimeout(projectInfo(id.value), 30000);
     if (my !== seq) return;
     info.value = i; // description + sidebar show now; the team arrives later and never blocks them
     projectMembers(id.value).then((m) => { if (my === seq) team.value = m; }).catch(() => undefined);
@@ -79,7 +87,7 @@ const ptype = computed(() => String(route.query.ptype ?? "mod"));
       </div>
       <button v-if="!local" class="btn accent install" @click="ptype === 'modpack' ? (packPick = true) : (pick = true)"><Icon n="download" :size="16" />Install</button>
     </div>
-    <p v-if="error" class="err">{{ error }}</p>
+    <p v-if="error" class="err">{{ error }} <button class="btn" @click="tries++">Retry</button></p>
     <div v-else-if="!info && !local" class="layout">
       <div class="card sk"><i style="width: 60%" /><i /><i /><i style="width: 80%" /><i class="img" /><i /><i style="width: 45%" /></div>
       <aside class="card sk"><i style="width: 50%" /><i /><i style="width: 70%" /></aside>
