@@ -253,14 +253,36 @@ fn primary_file(v: &Value) -> Option<&Value> {
     files.iter().find(|f| f["primary"].as_bool() == Some(true)).or_else(|| files.first())
 }
 
-/// Newest compatible version for each file hash (`POST /version_files/update`, the call the Modrinth App uses for
-/// its update check). Hashes Modrinth does not know are simply absent from the result.
-pub fn latest_for_hashes(hashes: &[String], loaders: &[&str], mc: &str) -> Result<std::collections::HashMap<String, Version>, String> {
+/// The installed version behind each file hash (`POST /version_files`), to learn its release channel.
+pub fn versions_by_hashes(hashes: &[String]) -> Result<std::collections::HashMap<String, Version>, String> {
     let mut out = std::collections::HashMap::new();
     if hashes.is_empty() {
         return Ok(out);
     }
-    let body = serde_json::json!({ "hashes": hashes, "algorithm": "sha1", "loaders": loaders, "game_versions": [mc] });
+    let resp = agent()
+        .post(&format!("{API}/version_files"))
+        .set("User-Agent", UA)
+        .send_json(serde_json::json!({ "hashes": hashes, "algorithm": "sha1" }))
+        .map_err(|e| e.to_string())?;
+    let v: Value = resp.into_json().map_err(|e| e.to_string())?;
+    if let Some(o) = v.as_object() {
+        for (h, x) in o {
+            if let Some(p) = parse_version(x) {
+                out.insert(h.clone(), p);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Newest compatible version for each file hash (`POST /version_files/update`, the call the Modrinth App uses for
+/// its update check). Hashes Modrinth does not know are simply absent from the result.
+pub fn latest_for_hashes(hashes: &[String], loaders: &[&str], mc: &str, types: &[&str]) -> Result<std::collections::HashMap<String, Version>, String> {
+    let mut out = std::collections::HashMap::new();
+    if hashes.is_empty() {
+        return Ok(out);
+    }
+    let body = serde_json::json!({ "hashes": hashes, "algorithm": "sha1", "loaders": loaders, "game_versions": [mc], "version_types": types });
     let resp = agent()
         .post(&format!("{API}/version_files/update"))
         .set("User-Agent", UA)

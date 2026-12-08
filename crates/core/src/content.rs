@@ -65,7 +65,31 @@ pub fn updates(inst: &store::Instance, folder_name: &str) -> Result<Vec<UpdateIt
         }
     }
     let hashes: Vec<String> = by_hash.keys().cloned().collect();
-    let latest = modrinth::latest_for_hashes(&hashes, &loaders, &inst.version)?;
+    // Same channel policy as the Modrinth App: stay on release unless the installed file is a beta / alpha, and only
+    // fall back to a less stable channel when nothing newer exists in the more stable one.
+    let current = modrinth::versions_by_hashes(&hashes).unwrap_or_default();
+    let rank = |h: &String| match current.get(h).map(|v| v.vtype.as_str()) {
+        Some("alpha") => 2u8,
+        Some("beta") => 1,
+        _ => 0,
+    };
+    let mut latest: std::collections::HashMap<String, Version> = std::collections::HashMap::new();
+    for policy in 0u8..3 {
+        let steps: Vec<Vec<&str>> = match policy {
+            0 => vec![vec!["release"], vec!["beta"], vec!["alpha"]],
+            1 => vec![vec!["release", "beta"], vec!["alpha"]],
+            _ => vec![vec!["release", "beta", "alpha"]],
+        };
+        let mut remaining: Vec<String> = hashes.iter().filter(|h| rank(h) == policy).cloned().collect();
+        for types in steps {
+            if remaining.is_empty() {
+                break;
+            }
+            let found = modrinth::latest_for_hashes(&remaining, &loaders, &inst.version, &types)?;
+            remaining.retain(|h| !found.contains_key(h));
+            latest.extend(found);
+        }
+    }
     let mut out = Vec::new();
     for (h, v) in latest {
         if v.sha1.as_deref() == Some(h.as_str()) {
