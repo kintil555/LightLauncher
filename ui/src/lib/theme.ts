@@ -4,9 +4,9 @@ import { setLiquidGlassEffect } from "tauri-plugin-liquid-glass-api";
 import type { Settings } from "../api";
 import { isIdle, onIdle } from "./activity";
 
-export const DEFAULT_ACCENT: [number, number, number] = [27, 217, 106];
+export const DEFAULT_ACCENT: [number, number, number] = [59, 217, 162]; // #3BD9A2
 export const ACCENT_PRESETS: [string, [number, number, number]][] = [
-  ["Green", DEFAULT_ACCENT], ["Blue", [74, 144, 255]], ["Purple", [168, 110, 255]], ["Pink", [255, 105, 180]],
+  ["Mint", DEFAULT_ACCENT], ["Green", [27, 217, 106]], ["Blue", [74, 144, 255]], ["Purple", [168, 110, 255]], ["Pink", [255, 105, 180]],
   ["Red", [255, 82, 82]], ["Orange", [255, 152, 56]], ["Yellow", [250, 204, 21]], ["Cyan", [34, 211, 238]],
 ];
 

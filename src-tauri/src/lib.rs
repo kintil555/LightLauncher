@@ -1193,6 +1193,7 @@ pub fn run() {
         })
         .setup(|app| {
             config::ensure_file();
+            emeraldlauncher_core::discord::init();
             if let Some(main_window) = app.get_window("main") {
                 let app_handle = app.handle().clone();
                 let event_window = main_window.clone();

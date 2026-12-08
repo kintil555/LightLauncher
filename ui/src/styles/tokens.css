@@ -1,10 +1,10 @@
 /* Design tokens copied from src/theme.rs (egui). Keep both in sync until the egui app is removed.
-   Accent default = DEFAULT_ACCENT [27, 217, 106]; the user-chosen accent is set at runtime on :root (--accent). */
+   Accent default = DEFAULT_ACCENT [59, 217, 162] (#3BD9A2); the user-chosen accent is set at runtime on :root (--accent). */
 @font-face { font-family: "Inter"; src: url("/fonts/Inter-Regular.ttf"); font-display: swap; }
 @font-face { font-family: "MinecraftFive"; src: url("/fonts/MinecraftFive.otf"); font-display: swap; }
 
 :root {
-  --accent: rgb(27 217 106);
+  --accent: rgb(59 217 162);
   --text: rgb(236 240 245);
   --muted: rgb(150 162 176);
   --danger: rgb(255 73 110);
@@ -12,7 +12,7 @@
   --panel: rgb(29 31 35);     /* col_panel */
   --card: rgb(39 41 46);      /* col_card */
   --card-hover: rgb(52 54 60);/* col_card_hover */
-  --accent-dim: rgb(22 174 85);
+  --accent-dim: rgb(47 174 130);
   --on-accent: #0b1410;
   --modal: rgb(29 31 35);
   --popup: rgb(29 31 35);

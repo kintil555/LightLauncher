@@ -1,8 +1,9 @@
 //! Discord Rich Presence over Discord's local IPC pipe.
 //!
 //! Large image: launcher icon. Small image: the player's skin head. Details: the world being played.
-//! State: Minecraft version and loader. The world is read from the game log.
-use crate::{config, nbt};
+//! State: Minecraft version and loader. The world is read from the game log. Without a running game
+//! the presence says the player is idle in the launcher.
+use crate::{auth, config, nbt};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,7 +18,7 @@ const FRAME: u32 = 1;
 const CLOSE: u32 = 2;
 const PING: u32 = 3;
 const PONG: u32 = 4;
-/// How often to look for Discord again when it is not running (only while a game is running).
+/// How often the presence is sent again, so it comes back after Discord is (re)started.
 const RETRY: Duration = Duration::from_secs(15);
 
 /// What the player is doing, as far as the log tells.
@@ -106,7 +107,20 @@ fn activity(g: &Game, place: &Place, started: u64) -> Value {
     if loader_name(&g.loader) != "Vanilla" && !g.loader_version.is_empty() {
         state = format!("{state} {}", g.loader_version);
     }
-    let head = g.uuid.as_deref().unwrap_or("MHF_Steve");
+    presence(details, state, &g.player, g.uuid.as_deref(), started)
+}
+
+/// Shown while no game is running.
+fn idle_activity(account: Option<(&str, &str)>, started: u64) -> Value {
+    let (name, uuid) = match account {
+        Some((n, u)) => (n, Some(u)),
+        None => ("Player", None),
+    };
+    presence("Idle in launcher".into(), "No game running".into(), name, uuid, started)
+}
+
+fn presence(details: String, state: String, player: &str, uuid: Option<&str>, started: u64) -> Value {
+    let head = uuid.unwrap_or("MHF_Steve");
     json!({
         "details": text(details),
         "state": text(state),
@@ -115,7 +129,7 @@ fn activity(g: &Game, place: &Place, started: u64) -> Value {
             "large_image": LARGE_IMAGE,
             "large_text": "EmeraldLauncher",
             "small_image": format!("https://mc-heads.net/avatar/{head}/128.png"),
-            "small_text": text(g.player.clone()),
+            "small_text": text(player.to_string()),
         },
     })
 }
@@ -193,146 +207,130 @@ enum Msg {
     End(u64),
 }
 
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 struct Session {
-    key: u64,
+    id: u64,
     game: Game,
     place: Place,
     launched: SystemTime,
     started: u64,
 }
 
-/// One Discord connection shared by every running game (like Modrinth's `DiscordGuard`): games no longer
-/// fight over the presence, and the pipe is closed while nothing is running.
-struct Link {
-    app_id: String,
-    pipe: Option<Pipe>,
-    nonce: u64,
-    /// last activity Discord accepted; identical updates are not resent
-    shown: Option<Value>,
-}
+/// Running games, oldest first. The newest one is shown.
+#[derive(Default)]
+struct Board(Vec<Session>);
 
-impl Link {
-    fn send(&mut self, activity: Value) -> bool {
-        if self.pipe.is_some() && self.shown.as_ref() == Some(&activity) {
-            return true;
-        }
-        // a dead pipe gets one immediate reconnect + retry before waiting for the next RETRY tick
-        for _ in 0..2 {
-            if self.pipe.is_none() {
-                self.pipe = connect(&self.app_id);
-                self.shown = None;
-            }
-            let Some(p) = self.pipe.as_mut() else { return false };
-            self.nonce += 1;
-            if set_activity(p, activity.clone(), self.nonce).is_ok() {
-                self.shown = Some(activity);
-                return true;
-            }
-            self.pipe = None;
-        }
-        false
-    }
-
-    /// Clears the presence and lets go of the pipe (closing it also clears it on Discord's side).
-    fn close(&mut self) {
-        if let Some(p) = self.pipe.as_mut() {
-            self.nonce += 1;
-            let _ = set_activity(p, Value::Null, self.nonce);
-        }
-        self.pipe = None;
-        self.shown = None;
-    }
-}
-
-fn worker(rx: Receiver<Msg>, app_id: String) {
-    let mut link = Link { app_id, pipe: None, nonce: 0, shown: None };
-    let mut games: Vec<Session> = Vec::new();
-    let mut synced = true;
-    loop {
-        // the newest game owns the presence; older ones take over when it exits
-        if !synced {
-            synced = match games.last() {
-                Some(s) => link.send(activity(&s.game, &s.place, s.started)),
-                None => {
-                    link.close();
-                    true
-                }
-            };
-        }
-        let msg = if games.is_empty() {
-            // nothing running: block without waking up until a game starts
-            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        } else {
-            rx.recv_timeout(RETRY)
-        };
+impl Board {
+    fn apply(&mut self, msg: Msg) {
         match msg {
-            Ok(Msg::Start(key, game)) => {
-                let started = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-                games.push(Session { key, game, place: Place::Menu, launched: SystemTime::now() - Duration::from_secs(2), started });
-                synced = false;
-            }
-            Ok(Msg::Event(key, e)) => {
-                if let Some(s) = games.iter_mut().find(|s| s.key == key) {
-                    let place = match e {
+            Msg::Start(id, game) => self.0.push(Session { id, game, place: Place::Menu, launched: SystemTime::now() - Duration::from_secs(2), started: now() }),
+            Msg::Event(id, e) => {
+                if let Some(s) = self.0.iter_mut().find(|s| s.id == id) {
+                    s.place = match e {
                         Event::LocalWorld => Place::World(opened_world(&s.game.game_dir, s.launched).unwrap_or_else(|| "Singleplayer".into())),
                         Event::Server => Place::Server,
                         Event::Left => Place::Menu,
                     };
-                    if place != s.place {
-                        s.place = place;
-                        synced = false;
-                    }
                 }
             }
-            Ok(Msg::End(key)) => {
-                games.retain(|s| s.key != key);
-                synced = false;
+            Msg::End(id) => self.0.retain(|s| s.id != id),
+        }
+    }
+
+    fn activity(&self, account: Option<(&str, &str)>, launcher_started: u64) -> Value {
+        match self.0.last() {
+            Some(s) => activity(&s.game, &s.place, s.started),
+            None => idle_activity(account, launcher_started),
+        }
+    }
+}
+
+/// Owns the only Discord connection; closing the launcher closes it, which clears the presence.
+/// Updates are only sent when the activity changed (Discord is not re-sent the same JSON every tick),
+/// and a dead pipe gets one immediate reconnect + retry, like Modrinth's `reconnect_if_fail`.
+fn worker(rx: Receiver<Msg>, app_id: String) {
+    let launcher_started = now();
+    let mut board = Board::default();
+    let mut pipe: Option<Pipe> = None;
+    let mut shown: Option<Value> = None;
+    let mut nonce = 0;
+    loop {
+        // the account file is only read while idle (a running game carries its own player)
+        let account = if board.0.is_empty() { auth::load() } else { None };
+        let want = board.activity(account.as_ref().map(|a| (a.name.as_str(), a.uuid.as_str())), launcher_started);
+        if pipe.is_none() || shown.as_ref() != Some(&want) {
+            for _ in 0..2 {
+                if pipe.is_none() {
+                    pipe = connect(&app_id);
+                    shown = None;
+                }
+                let Some(p) = pipe.as_mut() else { break };
+                nonce += 1;
+                if set_activity(p, want.clone(), nonce).is_ok() {
+                    shown = Some(want);
+                    break;
+                }
+                pipe = None;
             }
+        }
+        match rx.recv_timeout(RETRY) {
+            Ok(msg) => board.apply(msg),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
     }
-    link.close();
 }
 
-/// The shared worker, started on first use. `None` when no Discord application ID is configured.
-fn manager() -> Option<&'static Sender<Msg>> {
-    static MGR: OnceLock<Option<Sender<Msg>>> = OnceLock::new();
-    MGR.get_or_init(|| {
-        let app_id = config::discord_app_id();
-        if app_id.is_empty() {
-            return None;
-        }
-        let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new().name("discord-rpc".into()).spawn(move || worker(rx, app_id)).ok()?;
-        Some(tx)
-    })
-    .as_ref()
+/// The worker's inbox; `None` when no Discord application ID is configured.
+fn inbox() -> Option<Sender<Msg>> {
+    static INBOX: OnceLock<Option<Sender<Msg>>> = OnceLock::new();
+    INBOX
+        .get_or_init(|| {
+            let app_id = config::discord_app_id();
+            (!app_id.is_empty()).then(|| {
+                let (tx, rx) = mpsc::channel();
+                let _ = std::thread::Builder::new().name("discord-rpc".into()).spawn(move || worker(rx, app_id));
+                tx
+            })
+        })
+        .clone()
+}
+
+/// Shows the launcher's idle presence; call once at startup.
+pub fn init() {
+    let _ = inbox();
 }
 
 /// Handle used by the log reader threads.
 #[derive(Clone)]
-pub struct Feed(Option<(u64, &'static Sender<Msg>)>);
+pub struct Feed {
+    id: u64,
+    tx: Option<Sender<Msg>>,
+}
 
 impl Feed {
     pub fn line(&self, line: &str) {
-        if let (Some((key, tx)), Some(e)) = (&self.0, parse_line(line)) {
-            let _ = tx.send(Msg::Event(*key, e));
+        if let (Some(tx), Some(e)) = (&self.tx, parse_line(line)) {
+            let _ = tx.send(Msg::Event(self.id, e));
         }
     }
 }
 
-/// The presence of one game; dropping it hands the presence to another running game or clears it.
+/// The presence of one game; dropping it returns to the previous game or to idle.
 pub struct Presence(Feed);
 
 impl Presence {
-    /// Does nothing when no Discord application ID is configured.
     pub fn start(game: Game) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let Some(tx) = manager() else { return Presence(Feed(None)) };
-        let key = NEXT.fetch_add(1, Ordering::Relaxed);
-        let _ = tx.send(Msg::Start(key, game));
-        Presence(Feed(Some((key, tx))))
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let tx = inbox();
+        if let Some(tx) = &tx {
+            let _ = tx.send(Msg::Start(id, game));
+        }
+        Presence(Feed { id, tx })
     }
 
     pub fn feed(&self) -> Feed {
@@ -342,8 +340,8 @@ impl Presence {
 
 impl Drop for Presence {
     fn drop(&mut self) {
-        if let Some((key, tx)) = &(self.0).0 {
-            let _ = tx.send(Msg::End(*key));
+        if let Some(tx) = &self.0.tx {
+            let _ = tx.send(Msg::End(self.0.id));
         }
     }
 }
@@ -386,6 +384,23 @@ mod tests {
         assert_eq!(opened_world(&dir, past).as_deref(), Some("Home"));
         assert_eq!(opened_world(&dir, SystemTime::now() + Duration::from_secs(60)), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn idle_and_back() {
+        let mut b = Board::default();
+        let idle = b.activity(Some(("Alex", "u1")), 1);
+        assert_eq!(idle["details"], "Idle in launcher");
+        assert_eq!(idle["assets"]["small_image"], "https://mc-heads.net/avatar/u1/128.png");
+        assert_eq!(b.activity(None, 1)["assets"]["small_image"], "https://mc-heads.net/avatar/MHF_Steve/128.png");
+        b.apply(Msg::Start(1, game()));
+        b.apply(Msg::Start(2, Game { version: "1.20.1".into(), ..game() }));
+        b.apply(Msg::Event(2, Event::Server));
+        assert_eq!(b.activity(None, 1)["details"], "Multiplayer server");
+        b.apply(Msg::End(2));
+        assert_eq!(b.activity(None, 1)["details"], "In the menu");
+        b.apply(Msg::End(1));
+        assert_eq!(b.activity(None, 1)["details"], "Idle in launcher");
     }
 
     /// A fake Discord on the other end: it pings once, then answers.
